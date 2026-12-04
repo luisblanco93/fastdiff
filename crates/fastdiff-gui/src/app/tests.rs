@@ -82,6 +82,7 @@ pub(super) fn fixture() -> ReviewTab {
     let mut tree = FileTree::default();
     tree.update(Arc::new(TreeModel::new(&files)));
     ReviewTab {
+        id: next_tab_id(),
         request,
         root: "/repo".into(),
         has_repository: true,
@@ -1465,7 +1466,7 @@ fn reflog_actions_stay_aligned_when_panel_width_changes() {
         tab.reflog = Some(reflog_list(Some("main"), 3));
         let mut harness = Harness::builder()
             .with_size(egui::vec2(width, 300.0))
-            .build_ui_state(|ui, tab| tab.show_reflog(ui, 0, false), tab);
+            .build_ui_state(|ui, tab| tab.show_reflog(ui, false), tab);
         harness.run();
         let text_x = |label: &str| {
             harness
@@ -1562,7 +1563,7 @@ fn reflog_panel_resizes_vertically_and_remembers_height_after_reopening() {
     tab.reflog = Some(reflog_list(Some("main"), 100));
     let mut harness = Harness::builder()
         .with_size(egui::vec2(300.0, 600.0))
-        .build_ui_state(|ui, tab| Fastdiff::sidebar(tab, ui, 0, false), tab);
+        .build_ui_state(|ui, tab| Fastdiff::sidebar(tab, ui, false), tab);
     harness.run();
     let header_rect = |harness: &Harness<ReviewTab>| harness.get_by_label("Reflog").rect();
     let initial = header_rect(&harness);
@@ -1860,7 +1861,7 @@ fn reflog_colors_match_reference_only_when_theme_is_enabled() {
         tab.reflog = Some(reflog_list(Some("test/theme"), 2));
         let mut harness = Harness::builder()
             .with_size(egui::vec2(320.0, 300.0))
-            .build_ui_state(|ui, tab| tab.show_reflog(ui, 0, theme), tab);
+            .build_ui_state(|ui, tab| tab.show_reflog(ui, theme), tab);
         harness.run();
         let expected = if theme {
             crate::theme::ThemeId::Fastdiff.theme().status.reflog_id
@@ -1911,7 +1912,7 @@ fn reflog_panel_omits_duplicate_head_and_branch_row() {
             tab.reflog = Some(list);
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(320.0, 300.0))
-                .build_ui_state(|ui, tab| tab.show_reflog(ui, 0, false), tab);
+                .build_ui_state(|ui, tab| tab.show_reflog(ui, false), tab);
             harness.run();
             for label in [
                 "HEAD",

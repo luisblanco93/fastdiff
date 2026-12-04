@@ -164,3 +164,104 @@ fn the_status_bar_ends_with_the_app_version_at_any_width() {
         );
     }
 }
+
+fn tab_ids(app: &Fastdiff) -> Vec<u64> {
+    app.tabs.iter().map(|tab| tab.id).collect()
+}
+
+/// Everything a reload or a worker priority change would alter, keyed by tab id.
+fn tab_activity(app: &Fastdiff) -> Vec<(u64, u64, u64, bool)> {
+    let mut activity: Vec<_> = app
+        .tabs
+        .iter()
+        .map(|tab| {
+            (
+                tab.id,
+                tab.generation,
+                tab.reflog_generation,
+                tab.foreground,
+            )
+        })
+        .collect();
+    activity.sort_unstable();
+    activity
+}
+
+#[test]
+fn moving_tabs_keeps_the_selection_on_its_tab_and_reloads_nothing() {
+    let mut app = app_with_tabs(4);
+    app.selected_tab = 1;
+    app.sync_tab_activity();
+    let ids = tab_ids(&app);
+    let selected = ids[1];
+    let before = tab_activity(&app);
+    // The selected tab itself, then another tab across it in each direction.
+    for (from, to, selected_at) in [(1, 3, 3), (0, 3, 2), (3, 0, 3), (1, 1, 3), (0, 9, 3)] {
+        app.move_tab(from, to);
+        assert_eq!(app.selected_tab, selected_at, "move {from} -> {to}");
+        assert_eq!(
+            app.tabs[app.selected_tab].id, selected,
+            "move {from} -> {to}"
+        );
+    }
+    let mut moved = tab_ids(&app);
+    moved.sort_unstable();
+    let mut original = ids;
+    original.sort_unstable();
+    assert_eq!(moved, original, "no tab is lost or duplicated");
+    app.sync_tab_activity();
+    assert_eq!(tab_activity(&app), before);
+}
+
+/// Presses on `from`, drags to `to` in small steps and releases there.
+fn drag_pointer(harness: &mut Harness<'static, Fastdiff>, from: egui::Pos2, to: egui::Pos2) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let send = |harness: &mut Harness<'static, Fastdiff>, event| {
+        harness.input_mut().events.push(event);
+        harness.step();
+    };
+    send(harness, egui::Event::PointerMoved(from));
+    send(harness, button(from, true));
+    for step in 1..=10 {
+        let pos = from + (to - from) * (step as f32 / 10.0);
+        send(harness, egui::Event::PointerMoved(pos));
+    }
+    send(harness, button(to, false));
+    harness.run_steps(3);
+}
+
+#[test]
+fn dragging_a_tab_past_its_neighbour_reorders_it_and_a_click_still_selects() {
+    let mut harness = harness(app_with_tabs(3), 1200.0);
+    let ids = tab_ids(harness.state());
+    let generation = harness.state().tabs[2].generation;
+    let from = harness.get_by_label("file0.rs").rect().center();
+    let to = harness.get_by_label("file1.rs").rect().right_center() + egui::vec2(8.0, 0.0);
+    drag_pointer(&mut harness, from, to);
+    let state = harness.state();
+    assert_eq!(tab_ids(state), [ids[1], ids[0], ids[2]]);
+    assert_eq!(state.selected_tab, 2, "the selection stays on its tab");
+    assert_eq!(
+        state.tabs[2].generation, generation,
+        "the selected tab was not reloaded"
+    );
+    // A drag that starts on the close control moves nothing and closes nothing.
+    let close = harness.get_by_label("Close file1.rs tab").rect().center();
+    drag_pointer(&mut harness, close, close + egui::vec2(160.0, 0.0));
+    assert_eq!(tab_ids(harness.state()), [ids[1], ids[0], ids[2]]);
+    // A plain click, with no drag, still selects.
+    harness.get_by_label("file1.rs").click();
+    harness.run_steps(3);
+    let state = harness.state();
+    assert_eq!(state.tabs[state.selected_tab].id, ids[1]);
+    assert_eq!(
+        tab_ids(state),
+        [ids[1], ids[0], ids[2]],
+        "a click does not reorder"
+    );
+}
