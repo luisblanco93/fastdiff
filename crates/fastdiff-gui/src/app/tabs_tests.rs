@@ -235,6 +235,33 @@ fn drag_pointer(harness: &mut Harness<'static, Fastdiff>, from: egui::Pos2, to: 
     harness.run_steps(3);
 }
 
+/// Asserts every tab name is painted at the same distance from its layout slot, which is the
+/// case only while no tab is displaced by a drag or a slide.
+fn assert_painted_in_slots(harness: &Harness<'static, Fastdiff>) {
+    use egui::epaint::Shape;
+    fn walk(shape: &Shape, harness: &Harness<'static, Fastdiff>, offsets: &mut Vec<f32>) {
+        match shape {
+            Shape::Vec(list) => list.iter().for_each(|s| walk(s, harness, offsets)),
+            Shape::Text(text) if text.galley.text().starts_with("file") => {
+                let slot = harness.get_by_label(text.galley.text()).rect();
+                offsets.push(text.pos.x - slot.min.x);
+            }
+            _ => {}
+        }
+    }
+    let mut offsets = Vec::new();
+    for clipped in &harness.output().shapes {
+        walk(&clipped.shape, harness, &mut offsets);
+    }
+    assert!(offsets.len() >= 2, "tab names were painted");
+    assert!(
+        offsets
+            .iter()
+            .all(|offset| (offset - offsets[0]).abs() < 0.01),
+        "tabs are painted away from their slots: {offsets:?}"
+    );
+}
+
 #[test]
 fn dragging_a_tab_past_its_neighbour_reorders_it_and_a_click_still_selects() {
     let mut harness = harness(app_with_tabs(3), 1200.0);
@@ -245,6 +272,7 @@ fn dragging_a_tab_past_its_neighbour_reorders_it_and_a_click_still_selects() {
     drag_pointer(&mut harness, from, to);
     let state = harness.state();
     assert_eq!(tab_ids(state), [ids[1], ids[0], ids[2]]);
+    assert_painted_in_slots(&harness);
     assert_eq!(state.selected_tab, 2, "the selection stays on its tab");
     assert_eq!(
         state.tabs[2].generation, generation,
@@ -264,4 +292,8 @@ fn dragging_a_tab_past_its_neighbour_reorders_it_and_a_click_still_selects() {
         [ids[1], ids[0], ids[2]],
         "a click does not reorder"
     );
+    // Closing a tab moves the tabs after it, which snap into place instead of sliding.
+    harness.state_mut().close_tab(1);
+    harness.step();
+    assert_painted_in_slots(&harness);
 }

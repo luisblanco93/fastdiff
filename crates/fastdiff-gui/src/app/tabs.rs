@@ -1,4 +1,5 @@
 //! The repository tab strip: identity tabs, their close controls and the window-wide controls beside them.
+use super::tab_motion::{self, TabMotion};
 use super::{Fastdiff, ReviewTab, theme_menu};
 use fastdiff_cli::OpenTarget;
 
@@ -32,37 +33,39 @@ enum TabAction {
     Close,
 }
 
-/// Where a drawn tab sits and whether the user is dragging it.
+/// Where a drawn tab sits, where it is painted, and whether the user is dragging it.
 struct TabHandle {
     rect: egui::Rect,
+    painted: egui::Rect,
     dragging: bool,
 }
 
-/// The tabs' rectangles as drawn this pass, and the one being dragged, if any.
+/// The tabs' slots as laid out this pass, and the one being dragged with where it is painted.
 #[derive(Default)]
 struct StripDrag {
     rects: Vec<egui::Rect>,
-    dragged: Option<usize>,
+    dragged: Option<(usize, egui::Rect)>,
 }
 
 impl StripDrag {
     fn record(&mut self, index: usize, handle: &TabHandle) {
         self.rects.push(handle.rect);
         if handle.dragging {
-            self.dragged = Some(index);
+            self.dragged = Some((index, handle.painted));
         }
     }
 
-    /// The dragged tab's current and next position, one step toward the pointer. A tab moves
-    /// once the pointer passes the middle of its neighbour, whatever the neighbour's width, so
-    /// tabs of different widths cannot swap back and forth under a still pointer.
-    fn step(&self, pointer_x: f32) -> Option<(usize, usize)> {
-        let from = self.dragged?;
-        let passed_left = from > 0 && pointer_x < self.rects[from - 1].center().x;
+    /// The dragged tab's current and next position, one step toward where it is painted. It
+    /// swaps as soon as its leading edge passes the middle of its neighbour, so the swap comes
+    /// at the same point wherever the tab was grabbed. The neighbour then sits on the other
+    /// side with its middle beyond the tab's trailing edge, so a still tab cannot swap back.
+    fn step(&self) -> Option<(usize, usize)> {
+        let (from, painted) = self.dragged?;
+        let passed_left = from > 0 && painted.left() < self.rects[from - 1].center().x;
         let passed_right = self
             .rects
             .get(from + 1)
-            .is_some_and(|next| pointer_x > next.center().x);
+            .is_some_and(|next| painted.right() > next.center().x);
         match (passed_left, passed_right) {
             (true, _) => Some((from, from - 1)),
             (_, true) => Some((from, from + 1)),
@@ -155,6 +158,8 @@ impl Fastdiff {
         let suffixes = tab_suffixes(&titles);
         let mut close = None;
         let mut drag = StripDrag::default();
+        let slide_id = ui.id().with("tab-slide-until");
+        let slide = tab_motion::sliding(ui.ctx(), slide_id);
         // The tabs are created before the window-wide controls so keyboard and screen-reader
         // order reach them first. The controls sit at the right edge, so the tabs reserve the
         // width the controls had on the previous pass.
@@ -198,6 +203,10 @@ impl Fastdiff {
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
+                        let motion = TabMotion {
+                            origin_x: ui.max_rect().min.x,
+                            slide,
+                        };
                         for (index, tab) in self.tabs.iter().enumerate() {
                             let title = titles[index];
                             let selected = index == self.selected_tab;
@@ -212,7 +221,7 @@ impl Fastdiff {
                             // Child ids follow the tab, not its position, when tabs are reordered.
                             let handle = ui
                                 .push_id(tab.id, |ui| {
-                                    Self::tab(ui, tab.id, view, |action| match action {
+                                    Self::tab(ui, tab.id, view, motion, |action| match action {
                                         TabAction::Select => self.selected_tab = index,
                                         TabAction::Close => close = Some(index),
                                     })
@@ -252,10 +261,10 @@ impl Fastdiff {
             ui.data_mut(|data| data.insert_temp(selection_id(ui), selection));
         }
         ui.separator();
-        let reorder = ui
-            .ctx()
-            .pointer_latest_pos()
-            .and_then(|pointer| drag.step(pointer.x));
+        if drag.dragged.is_some() {
+            tab_motion::keep_sliding(ui.ctx(), slide_id);
+        }
+        let reorder = drag.step();
         if let Some(index) = close {
             self.close_tab(index);
         } else {
@@ -279,16 +288,9 @@ impl Fastdiff {
         ui: &mut egui::Ui,
         tab_id: u64,
         view: TabView,
-        mut act: impl FnMut(TabAction),
+        motion: TabMotion,
+        act: impl FnMut(TabAction),
     ) -> TabHandle {
-        let TabView {
-            title,
-            name,
-            folder,
-            selected,
-            is_document,
-            reveal,
-        } = view;
         let drag_id = egui::Id::new(("tab-drag", tab_id));
         // The drag area is registered here, before the tab's buttons, with a rect that is
         // replaced once the tab has its size. egui gives a click to the topmost widget that
@@ -299,44 +301,75 @@ impl Fastdiff {
             drag_id,
             egui::Sense::DRAG,
         );
-        let fill = if selected || ui.ctx().is_being_dragged(drag_id) {
-            ui.visuals().widgets.inactive.weak_bg_fill
+        let (slot, close, shift) = if ui.ctx().is_being_dragged(drag_id) {
+            Self::dragged_tab(ui, tab_id, view, motion, act)
         } else {
-            egui::Color32::TRANSPARENT
+            Self::resting_tab(ui, tab_id, view, motion, act)
         };
-        let frame = egui::Frame::new()
-            .fill(fill)
-            .corner_radius(egui::CornerRadius {
-                nw: 4,
-                ne: 4,
-                sw: 0,
-                se: 0,
-            })
-            .inner_margin(egui::Margin::symmetric(8, 4))
-            .show(ui, |ui| {
-                let mut hovered = tab_icon(ui, selected, is_document, &mut act);
-                ui.add_space(4.0);
-                hovered |= tab_label(ui, title, name, selected, &mut act);
-                if let Some(folder) = folder {
-                    ui.add_space(2.0);
-                    hovered |= tab_suffix(ui, folder, &mut act);
-                }
-                ui.add_space(TAB_CLOSE_GAP);
-                close_control(ui, name, selected || hovered, &mut act)
-            });
-        if selected {
-            selected_underline(ui, &frame.response, reveal);
-        }
         // The close control is left out, so a press on it closes the tab and cannot start a drag.
-        let grip = frame.response.rect.with_max_x(frame.inner.min.x);
+        // The drag area stays in the strip's layer and in the tab's slot while its tab is painted
+        // elsewhere: the layer a tab floats on takes no input, and a widget that moved with the
+        // pointer would lose the drag it is following.
+        let grip = slot.with_max_x(close.min.x);
         let response = ui.interact(grip, drag_id, egui::Sense::DRAG);
         if response.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
         TabHandle {
-            rect: frame.response.rect,
+            rect: slot,
+            painted: slot.translate(egui::vec2(shift, 0.0)),
             dragging: response.dragged(),
         }
+    }
+
+    /// A tab at rest or sliding into its slot: painted in the strip, shifted by the slide.
+    fn resting_tab(
+        ui: &mut egui::Ui,
+        tab_id: u64,
+        view: TabView,
+        motion: TabMotion,
+        act: impl FnMut(TabAction),
+    ) -> (egui::Rect, egui::Rect, f32) {
+        let shift = tab_motion::resting_shift(ui.ctx(), tab_id, motion, ui.cursor().min.x);
+        let (slot, close) = ui
+            .with_visual_transform(
+                egui::emath::TSTransform::from_translation(egui::vec2(shift, 0.0)),
+                |ui| tab_body(ui, view, false, act),
+            )
+            .inner;
+        (slot, close, shift)
+    }
+
+    /// The tab being dragged: painted on its own layer above the strip, following the pointer
+    /// sideways. Its slot stays in the strip's layout, marked by a faint placeholder.
+    fn dragged_tab(
+        ui: &mut egui::Ui,
+        tab_id: u64,
+        view: TabView,
+        motion: TabMotion,
+        act: impl FnMut(TabAction),
+    ) -> (egui::Rect, egui::Rect, f32) {
+        let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new(("tab-float", tab_id)));
+        let (slot, close) = ui
+            .scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {
+                tab_body(ui, view, true, act)
+            })
+            .inner;
+        let shift = tab_motion::dragged_shift(ui.ctx(), tab_id, motion, slot, ui.clip_rect());
+        let transform = egui::emath::TSTransform::from_translation(egui::vec2(shift, 0.0));
+        ui.ctx().transform_layer_shapes(layer, transform);
+        ui.painter().rect_filled(
+            slot,
+            tab_corner_radius(),
+            ui.visuals()
+                .widgets
+                .inactive
+                .weak_bg_fill
+                .gamma_multiply(0.5),
+        );
+        // The pointer may rest between events while the tab follows it.
+        ui.ctx().request_repaint();
+        (slot, close, shift)
     }
 
     /// Window-wide controls: they apply to every tab, so they sit beside the tabs, not in a tab's toolbar.
@@ -414,6 +447,57 @@ fn tab_titles(tabs: &[ReviewTab]) -> Vec<&str> {
             }
         })
         .collect()
+}
+
+fn tab_corner_radius() -> egui::CornerRadius {
+    egui::CornerRadius {
+        nw: 4,
+        ne: 4,
+        sw: 0,
+        se: 0,
+    }
+}
+
+/// The tab's frame, content and selection underline. Returns the frame's rect and the close
+/// control's rect. `lifted` is true while the tab is dragged and keeps its background.
+fn tab_body(
+    ui: &mut egui::Ui,
+    view: TabView,
+    lifted: bool,
+    mut act: impl FnMut(TabAction),
+) -> (egui::Rect, egui::Rect) {
+    let TabView {
+        title,
+        name,
+        folder,
+        selected,
+        is_document,
+        reveal,
+    } = view;
+    let fill = if selected || lifted {
+        ui.visuals().widgets.inactive.weak_bg_fill
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let frame = egui::Frame::new()
+        .fill(fill)
+        .corner_radius(tab_corner_radius())
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            let mut hovered = tab_icon(ui, selected, is_document, &mut act);
+            ui.add_space(4.0);
+            hovered |= tab_label(ui, title, name, selected, &mut act);
+            if let Some(folder) = folder {
+                ui.add_space(2.0);
+                hovered |= tab_suffix(ui, folder, &mut act);
+            }
+            ui.add_space(TAB_CLOSE_GAP);
+            close_control(ui, name, selected || hovered, &mut act)
+        });
+    if selected {
+        selected_underline(ui, &frame.response, reveal);
+    }
+    (frame.response.rect, frame.inner)
 }
 
 fn focus_ring(ui: &egui::Ui, response: &egui::Response) {

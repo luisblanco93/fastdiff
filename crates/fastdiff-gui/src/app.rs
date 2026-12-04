@@ -47,6 +47,7 @@ mod reflog;
 mod reflog_paging_tests;
 mod repository_identity;
 mod shortcuts;
+mod tab_motion;
 mod tabs;
 #[cfg(test)]
 mod tabs_tests;
