@@ -313,7 +313,8 @@ impl Fastdiff {
         let grip = slot.with_max_x(close.min.x);
         let response = ui.interact(grip, drag_id, egui::Sense::DRAG);
         if response.dragged() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            // A hand, not `Grabbing`: Windows shows `Grab` and `Grabbing` as the four-way move arrow.
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         TabHandle {
             rect: slot,
