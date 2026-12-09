@@ -1,11 +1,47 @@
 //! Preview/Source wiring for Markdown documents; the view itself lives in `render::markdown`.
 
-use super::{ReviewTab, shortcuts};
+use super::{
+    ReviewTab,
+    markdown_links::{PathStyle, resolve},
+    shortcuts,
+};
 use crate::render::markdown::is_markdown_path;
-use fastdiff_cli::OpenTarget;
+use fastdiff_cli::{OpenRequest, OpenTarget};
 use fastdiff_core::GitPath;
 
 impl ReviewTab {
+    fn path_style(&self) -> PathStyle {
+        if self.request.wsl.is_some() || !cfg!(windows) {
+            PathStyle::Posix
+        } else {
+            PathStyle::Windows
+        }
+    }
+
+    /// The request that opens `link`, a local link in the Markdown file shown by this tab, as a
+    /// document tab. `None` when the link names no file or the tab shows no file.
+    pub(super) fn link_request(&self, link: &str) -> Option<OpenRequest> {
+        let style = self.path_style();
+        let root = self.has_repository.then_some(self.root.as_str());
+        let document = if self.request.target == OpenTarget::Document {
+            self.request.repository.clone()
+        } else {
+            // A repository tab shows a path relative to the repository root.
+            let selected = self.selected.as_ref()?.display();
+            format!("{}/{selected}", self.root.trim_end_matches(['/', '\\']))
+        };
+        let request = OpenRequest {
+            target: OpenTarget::Document,
+            repository: resolve(&document, root, link, style)?,
+            file: None,
+            view: self.request.view,
+            wsl: self.request.wsl.clone(),
+            theme: false,
+            color_theme: None,
+        };
+        request.validate().ok().map(|()| request)
+    }
+
     /// The file shown by the tab: the opened document, or the selected file of a repository.
     pub(super) fn document_location(&self) -> Option<String> {
         if self.request.target == OpenTarget::Document {

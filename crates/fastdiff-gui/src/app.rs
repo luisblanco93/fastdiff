@@ -31,6 +31,7 @@ fn toolbar_needs_two_rows(width: f32, searching: bool) -> bool {
 
 mod highlight;
 mod markdown;
+mod markdown_links;
 #[cfg(test)]
 mod markdown_tests;
 #[cfg(test)]
@@ -934,11 +935,15 @@ impl Fastdiff {
                     Self::sidebar(tab, ui, self.selected_tab, self.preferences.theme)
                 });
         }
+        let mut link_request = None;
         egui::CentralPanel::default().show(context, |ui| {
             let markdown_eligible = tab.markdown_eligible();
             let markdown_path = tab.document_location();
             Self::path_row(tab, ui, &mut self.preferences.unified);
-            if let Some(notice) = &tab.notice {
+            // The notice explains the changes list, so a whole-file view does not show it.
+            if !tab.document_mode
+                && let Some(notice) = &tab.notice
+            {
                 ui.label(notice);
             }
             if let Some(error) = &tab.error {
@@ -983,11 +988,12 @@ impl Fastdiff {
                 }
                 if display == MarkdownDisplay::Rendered {
                     // The id omits the document, so a reload keeps the scroll position.
-                    tab.markdown.show(
+                    let link = tab.markdown.show(
                         ui,
                         ("markdown", self.selected_tab, &markdown_path),
                         self.preferences.font_size,
                     );
+                    link_request = link.and_then(|link| tab.link_request(&link));
                 } else {
                     let marker_visible = presentation.show_tracked(
                         ui,
@@ -1023,6 +1029,10 @@ impl Fastdiff {
                 });
             }
         });
+        // Opened after the panel, which borrows the current tab.
+        if let Some(request) = link_request {
+            self.open(request, context);
+        }
         self.help(context);
     }
 
