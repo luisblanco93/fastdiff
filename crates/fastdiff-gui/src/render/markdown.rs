@@ -5,6 +5,7 @@
 
 use super::markdown_blocks::{BlockKind, MarkdownBlock, split_blocks};
 use crate::worker::PreparedDocument;
+use egui::layers::ShapeIdx;
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use std::sync::{Arc, Weak};
 
@@ -18,7 +19,7 @@ pub(crate) const MARKDOWN_LIMIT_NOTICE: &str =
 /// Space kept between the window edge and the reading column.
 pub(crate) const PREVIEW_SIDE_MARGIN: f32 = 24.0;
 /// Widest the reading column grows; wider windows center it.
-const PREVIEW_MAX_COLUMN_WIDTH: f32 = 1024.0;
+const PREVIEW_MAX_COLUMN_WIDTH: f32 = 1280.0;
 /// Narrowest the column gets before it simply fills the remaining width.
 const PREVIEW_MIN_COLUMN_WIDTH: f32 = 120.0;
 /// Space above and below the rendered content.
@@ -35,9 +36,24 @@ const PREVIEW_BLOCK_SPACING: f32 = 8.0;
 const PREVIEW_BODY_OFFSET: f32 = 2.0;
 /// Monospace (inline code and code blocks) relative to the body size.
 const PREVIEW_MONO_RATIO: f32 = 0.9;
-/// Level 1 headings relative to the body size. egui_commonmark interpolates H2 to H6 between the
-/// body and this size, so a larger ratio makes the lower levels too big.
+/// Level 1 headings inside lists and quotes relative to the body size. egui_commonmark
+/// interpolates H2 to H6 between the body and this size, so a larger ratio makes the lower
+/// levels too big. Top-level headings use `PREVIEW_HEADING_SCALE` instead.
 const PREVIEW_HEADING_RATIO: f32 = 1.7;
+/// Top-level H1 to H6 relative to the body size, as in VS Code's Markdown preview.
+const PREVIEW_HEADING_SCALE: [f32; 6] = [2.0, 1.5, 1.25, 1.0, 0.875, 0.85];
+/// Heading levels drawn with a line under them, as in VS Code: H1 and H2.
+const PREVIEW_UNDERLINED_LEVELS: u8 = 2;
+/// A heading or list drawn as its own block loses the newline egui_commonmark puts between it and
+/// the prose around it. This much space restores that gap; see `space_above`.
+const PREVIEW_SPLIT_BLOCK_SPACE: f32 = 6.0;
+/// Opacity of the line under H1 and H2: VS Code's `textSeparator.foreground` is white at 0x2e
+/// (18%) on dark themes and black at 0x2e on light ones.
+const PREVIEW_HEADING_RULE_ALPHA: u8 = 0x2e;
+const PREVIEW_HEADING_RULE_WIDTH: f32 = 1.0;
+/// Left indent of a top-level list relative to the body size. egui_commonmark draws top-level
+/// bullets flush with the text; this puts item text about 2.5 em in, as in VS Code.
+const PREVIEW_LIST_INDENT_EM: f32 = 1.25;
 
 /// URL schemes a rendered link may hand to the system; everything else is dropped.
 const OPENABLE_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
@@ -138,6 +154,126 @@ fn show_table(
         })
 }
 
+/// Size of a top-level heading of `level` (1 to 6) for a `body` text size.
+fn heading_size(level: u8, body: f32) -> f32 {
+    let index = usize::from(level.clamp(1, 6) - 1);
+    body * PREVIEW_HEADING_SCALE[index]
+}
+
+/// Extra space above `current`. Drawn as one document, egui_commonmark leaves a newline between a
+/// list or heading and the text around it; drawn as separate blocks they lose it. A heading always
+/// starts with its own newline, and a heading with a line under it already has space below.
+fn space_above(previous: Option<BlockKind>, current: BlockKind) -> f32 {
+    let restores = match (previous, current) {
+        (None, _) | (_, BlockKind::Heading(_)) => false,
+        (Some(BlockKind::List), _) => true,
+        (Some(BlockKind::Heading(level)), _) => level > PREVIEW_UNDERLINED_LEVELS,
+        (Some(BlockKind::Prose | BlockKind::Table), kind) => kind == BlockKind::List,
+    };
+    if restores {
+        PREVIEW_SPLIT_BLOCK_SPACE
+    } else {
+        0.0
+    }
+}
+
+/// How far below the middle of a body line the middle of a lowercase `x` sits, in points.
+/// egui_commonmark centres a bullet on the line box; fonts with a tall ascent, such as Segoe UI,
+/// put that above the lowercase letters, so the bullet looks raised.
+fn bullet_drop(ui: &egui::Ui) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap("x".to_owned(), font, egui::Color32::WHITE);
+    let Some((placed, glyph)) = galley
+        .rows
+        .first()
+        .and_then(|placed| placed.glyphs.first().map(|glyph| (placed, glyph)))
+    else {
+        return 0.0;
+    };
+    let x_middle = placed.pos.y + glyph.pos.y + glyph.uv_rect.offset.y + glyph.uv_rect.size.y / 2.0;
+    x_middle - ui.text_style_height(&egui::TextStyle::Body) / 2.0
+}
+
+/// Moves the bullets egui_commonmark painted on `layer` from `first` on down by `drop`. Its
+/// filled and hollow bullets are the only circles with a radius of a sixth of the body line.
+fn lower_bullets(ui: &egui::Ui, layer: egui::LayerId, first: ShapeIdx, drop: f32) {
+    let radius = ui.text_style_height(&egui::TextStyle::Body) / 6.0;
+    ui.ctx().graphics_mut(|graphics| {
+        let list = graphics.entry(layer);
+        for index in first.0..list.next_idx().0 {
+            list.mutate_shape(ShapeIdx(index), |clipped| {
+                if let egui::Shape::Circle(circle) = &mut clipped.shape
+                    && (circle.radius - radius).abs() <= radius * 0.02
+                {
+                    circle.center.y += drop;
+                }
+            });
+        }
+    });
+}
+
+/// Draws one top-level list indented from the column's left edge, with its markers level with
+/// the item text.
+fn show_list(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, body: f32) {
+    // `egui::Margin` stores whole pixels as `i8`.
+    let indent = (body * PREVIEW_LIST_INDENT_EM)
+        .round()
+        .clamp(0.0, f32::from(i8::MAX)) as i8;
+    // Measured before painting: fonts must not be used inside `graphics_mut`.
+    let drop = bullet_drop(ui);
+    let layer = ui.layer_id();
+    let first = ui
+        .ctx()
+        .graphics_mut(|graphics| graphics.entry(layer).next_idx());
+    egui::Frame::NONE
+        .inner_margin(egui::Margin {
+            left: indent,
+            ..egui::Margin::ZERO
+        })
+        .show(ui, |ui| {
+            // egui_commonmark sizes a marker to one body line, but a wrapping row is at least
+            // `interact_size.y` tall and the item text sits lower in a taller row. A body line
+            // taller than that minimum (Segoe UI at preview size) left numbers and bullets raised.
+            let line = ui.text_style_height(&egui::TextStyle::Body);
+            let spacing = ui.spacing_mut();
+            spacing.interact_size.y = spacing.interact_size.y.max(line);
+            CommonMarkViewer::new().show(ui, cache, text);
+        });
+    lower_bullets(ui, layer, first, drop);
+}
+
+fn heading_rule_color(visuals: &egui::Visuals) -> egui::Color32 {
+    let base = if visuals.dark_mode { 255 } else { 0 };
+    egui::Color32::from_rgba_unmultiplied(base, base, base, PREVIEW_HEADING_RULE_ALPHA)
+}
+
+/// Draws one top-level heading at its level's size. The block's text is a level 1 heading, which
+/// egui_commonmark draws at the Heading text size, so that size is set for this block only.
+/// H1 and H2 get a line under them.
+fn show_heading(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, level: u8, body: f32) {
+    ui.scope(|ui| {
+        if let Some(font) = ui
+            .style_mut()
+            .text_styles
+            .get_mut(&egui::TextStyle::Heading)
+        {
+            font.size = heading_size(level, body);
+        }
+        CommonMarkViewer::new().show(ui, cache, text);
+    });
+    if level <= PREVIEW_UNDERLINED_LEVELS {
+        let stroke =
+            egui::Stroke::new(PREVIEW_HEADING_RULE_WIDTH, heading_rule_color(ui.visuals()));
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), stroke.width),
+            egui::Sense::hover(),
+        );
+        ui.painter().hline(rect.x_range(), rect.center().y, stroke);
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MarkdownDisplay {
     Rendered,
@@ -227,6 +363,7 @@ impl MarkdownView {
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, id: impl std::hash::Hash, font_size: f32) {
         let first_new = ui.ctx().output(|output| output.commands.len());
         let family = super::markdown_font::preview_font_family(ui.ctx());
+        let (body, _, _) = preview_sizes(font_size);
         let (cache, blocks) = (&mut self.cache, &self.blocks);
         egui::ScrollArea::vertical()
             .id_salt(id)
@@ -239,13 +376,24 @@ impl MarkdownView {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
                     apply_preview_style(ui.style_mut(), font_size, family);
                     ui.add_space(PREVIEW_VERTICAL_MARGIN);
+                    let mut previous = None;
                     for (index, block) in blocks.iter().enumerate() {
+                        // Added here, not at the end of the previous block: space inside a block
+                        // would come on top of the item spacing that follows it.
+                        ui.add_space(space_above(previous, block.kind));
+                        previous = Some(block.kind);
                         ui.push_id(index, |ui| match block.kind {
                             BlockKind::Prose => {
                                 CommonMarkViewer::new().show(ui, cache, &block.text);
                             }
                             BlockKind::Table => {
                                 show_table(ui, cache, &block.text);
+                            }
+                            BlockKind::Heading(level) => {
+                                show_heading(ui, cache, &block.text, level, body);
+                            }
+                            BlockKind::List => {
+                                show_list(ui, cache, &block.text, body);
                             }
                         });
                     }
@@ -427,9 +575,9 @@ mod tests {
     #[test]
     fn markdown_text_is_rebuilt_only_for_a_new_document_and_dropped_in_source() {
         let mut view = MarkdownView::default();
-        let first = document("# a\n\nb");
+        let first = document("a\n\nb");
         assert_eq!(view.resolve(&first), MarkdownDisplay::Rendered);
-        assert_eq!(view.blocks, prose("# a\n\nb"));
+        assert_eq!(view.blocks, prose("a\n\nb"));
         view.blocks[0].text.push('!');
         assert_eq!(view.resolve(&first), MarkdownDisplay::Rendered);
         assert!(
@@ -489,6 +637,46 @@ mod tests {
         }
         let (left, width) = column_layout(PREVIEW_MIN_COLUMN_WIDTH);
         assert_eq!((left, width), (0.0, PREVIEW_MIN_COLUMN_WIDTH));
+    }
+
+    #[test]
+    fn space_is_restored_around_lists_and_under_headings_without_a_line() {
+        use BlockKind::{Heading, List, Prose, Table};
+        let space = PREVIEW_SPLIT_BLOCK_SPACE;
+        for (previous, current, expected) in [
+            (None, List, 0.0),
+            (Some(Prose), List, space),
+            (Some(Table), List, space),
+            (Some(List), Prose, space),
+            (Some(Heading(3)), Prose, space),
+            (Some(Heading(3)), List, space),
+            // A heading starts with its own newline; H1 and H2 end with their line.
+            (Some(List), Heading(2), 0.0),
+            (Some(Prose), Heading(1), 0.0),
+            (Some(Heading(2)), List, 0.0),
+            (Some(Heading(1)), Prose, 0.0),
+            (Some(Prose), Table, 0.0),
+        ] {
+            assert_eq!(
+                space_above(previous, current),
+                expected,
+                "{previous:?} then {current:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn heading_sizes_shrink_from_h1_to_h6() {
+        let body = 15.0;
+        assert_eq!(heading_size(1, body), 2.0 * body);
+        assert_eq!(heading_size(4, body), body);
+        let sizes = (1..=6)
+            .map(|level| heading_size(level, body))
+            .collect::<Vec<_>>();
+        assert!(sizes.windows(2).all(|pair| pair[0] > pair[1]), "{sizes:?}");
+        // Out-of-range levels clamp instead of panicking.
+        assert_eq!(heading_size(0, body), heading_size(1, body));
+        assert_eq!(heading_size(9, body), heading_size(6, body));
     }
 
     #[test]
