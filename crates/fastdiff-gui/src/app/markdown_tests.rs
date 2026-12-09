@@ -295,7 +295,7 @@ fn markdown_files_in_one_repository_tab_do_not_share_a_scroll_id() {
 #[test]
 fn markdown_preview_centers_a_reading_column_in_wide_windows() {
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(1400.0, 600.0))
+        .with_size(egui::vec2(1800.0, 600.0))
         .build_state(
             |context, app| app.show(context),
             document_viewer("/d/README.md", "# Title\n\nbody"),
@@ -305,5 +305,118 @@ fn markdown_preview_centers_a_reading_column_in_wide_windows() {
     assert!(
         left > PREVIEW_SIDE_MARGIN + 100.0,
         "heading starts at {left}, expected a centered column"
+    );
+}
+
+#[test]
+fn markdown_preview_sizes_each_heading_level_clearly_apart() {
+    let text = "# Big\n\nbody one\n\n## Mid\n\nbody two\n\n### Small\n\nbody three\n";
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1000.0, 800.0))
+        .build_state(
+            |context, app| app.show(context),
+            document_viewer("/d/README.md", text),
+        );
+    harness.run();
+    let height = |label: &str| harness.get_by_label(label).rect().height();
+    let (big, mid, small, body) = (
+        height("Big"),
+        height("Mid"),
+        height("Small"),
+        height("body one"),
+    );
+    assert!(
+        big > mid && mid > small && small > body,
+        "H1 {big}, H2 {mid}, H3 {small}, body {body}"
+    );
+    // egui_commonmark alone draws H2 at over 90% of H1.
+    assert!(mid < 0.85 * big, "H2 {mid} is too close to H1 {big}");
+}
+
+#[test]
+fn markdown_preview_indents_top_level_lists_and_keeps_the_gaps_around_them() {
+    let text = "para one\n\n- item a\n- item b\n\npara two\n\n### Small\n\npara three\n";
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1000.0, 800.0))
+        .build_state(
+            |context, app| app.show(context),
+            document_viewer("/d/README.md", text),
+        );
+    harness.run();
+    let rect = |label: &str| harness.get_by_label(label).rect();
+    let (para_one, item_a, item_b) = (rect("para one"), rect("item a"), rect("item b"));
+    let (para_two, small, para_three) = (rect("para two"), rect("Small"), rect("para three"));
+    // egui_commonmark alone puts item text about 18 px in; VS Code puts it about 2.5 em in.
+    let indent = item_a.left() - para_one.left();
+    assert!(indent > 30.0, "list text is only {indent} px in");
+    // Drawing a list or heading as its own block must keep the gaps it had inside the prose.
+    let above = item_a.top() - para_one.bottom();
+    let below = para_two.top() - item_b.bottom();
+    let under_heading = para_three.top() - small.bottom();
+    assert!(
+        (above - below).abs() < 0.5 && (under_heading - below).abs() < 0.5,
+        "gaps: above list {above}, below list {below}, under H3 {under_heading}"
+    );
+}
+
+/// Painted circles (their centre y) and text (its galley top and first baseline) in `shape`.
+fn painted(shape: &egui::Shape, circles: &mut Vec<f32>, texts: &mut Vec<(String, f32, f32)>) {
+    match shape {
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| painted(s, circles, texts)),
+        egui::Shape::Circle(circle) => circles.push(circle.center.y),
+        egui::Shape::Text(text) => {
+            let baseline = text.galley.rows.first().and_then(|placed| {
+                placed
+                    .glyphs
+                    .first()
+                    .map(|glyph| text.pos.y + placed.pos.y + glyph.pos.y)
+            });
+            if let Some(baseline) = baseline {
+                texts.push((text.galley.job.text.clone(), text.pos.y, baseline));
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn markdown_preview_lines_list_markers_up_with_their_item_text() {
+    let mut app = document_viewer("/d/README.md", "- item a\n\n1. item c\n");
+    // A body line taller than egui's 18 px minimum row is what raised the markers; at the default
+    // size the bundled font's line is shorter than that.
+    app.preferences.font_size = 20.0;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1000.0, 600.0))
+        .build_state(|context, app| app.show(context), app);
+    harness.run();
+    let (mut circles, mut texts) = (Vec::new(), Vec::new());
+    for clipped in &harness.output().shapes {
+        painted(&clipped.shape, &mut circles, &mut texts);
+    }
+    let text = |label: &str| {
+        texts
+            .iter()
+            .find(|(text, ..)| text == label)
+            .map(|&(_, top, baseline)| (top, baseline))
+            .unwrap_or_else(|| panic!("{label} not painted"))
+    };
+    let ((number, _), (item_c, _)) = (text("1."), text("item c"));
+    assert!(
+        (number - item_c).abs() < 0.5,
+        "number top {number}, item top {item_c}"
+    );
+    // The bullet's centre sits in the middle of the lowercase letters, as in VS Code.
+    let (_, baseline) = text("item a");
+    let body = egui::FontId::proportional(20.0 + 2.0);
+    let x = harness
+        .ctx
+        .fonts_mut(|fonts| fonts.layout_no_wrap("x".to_owned(), body, egui::Color32::WHITE));
+    let glyph = &x.rows[0].glyphs[0];
+    let x_middle = baseline + glyph.uv_rect.offset.y + glyph.uv_rect.size.y / 2.0;
+    assert_eq!(circles.len(), 1, "{circles:?}");
+    assert!(
+        (circles[0] - x_middle).abs() < 0.75,
+        "bullet at {}, lowercase middle at {x_middle}",
+        circles[0]
     );
 }
