@@ -121,15 +121,42 @@ fn apply_preview_style(style: &mut egui::Style, font_size: f32, family: Option<e
     style.spacing.item_spacing.y += PREVIEW_BLOCK_SPACING;
 }
 
-/// Drops `OpenUrl` commands at or after `first_new` whose URL is not openable.
-fn drop_unsafe_links(commands: &mut Vec<egui::OutputCommand>, first_new: usize) {
+/// Whether a link destination names a local file rather than a URL: it has no scheme. A single
+/// letter before `:` is a Windows drive, not a scheme; `//host` is a URL without its scheme.
+pub(crate) fn is_local_link(url: &str) -> bool {
+    if url.is_empty() || url.starts_with("//") || url.starts_with("\\\\") {
+        return false;
+    }
+    let scheme = url.split_once(':').map(|(scheme, _)| scheme);
+    !scheme.is_some_and(|scheme| {
+        scheme.len() > 1
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
+}
+
+/// Drops `OpenUrl` commands at or after `first_new` whose URL is not openable, so the system
+/// never opens them, and returns the first dropped one that names a local file.
+fn take_local_link(commands: &mut Vec<egui::OutputCommand>, first_new: usize) -> Option<String> {
+    let mut local = None;
     let mut index = 0;
     commands.retain(|command| {
-        let keep = index < first_new
-            || !matches!(command, egui::OutputCommand::OpenUrl(open) if !is_openable_url(&open.url));
+        let new = index >= first_new;
         index += 1;
-        keep
+        let egui::OutputCommand::OpenUrl(open) = command else {
+            return true;
+        };
+        if !new || is_openable_url(&open.url) {
+            return true;
+        }
+        if local.is_none() && is_local_link(&open.url) {
+            local = Some(open.url.clone());
+        }
+        false
     });
+    local
 }
 
 /// Draws one table in its own horizontal scroll area, so a table wider than the column scrolls
@@ -359,8 +386,14 @@ impl MarkdownView {
     }
 
     /// Draws the preview. `id` must stay stable across reloads so the scroll position survives.
-    /// `font_size` is the source font size; the preview text scales with it.
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, id: impl std::hash::Hash, font_size: f32) {
+    /// `font_size` is the source font size; the preview text scales with it. Returns the
+    /// destination of a clicked link to a local file, for the caller to open.
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: impl std::hash::Hash,
+        font_size: f32,
+    ) -> Option<String> {
         let first_new = ui.ctx().output(|output| output.commands.len());
         let family = super::markdown_font::preview_font_family(ui.ctx());
         let (body, _, _) = preview_sizes(font_size);
@@ -401,7 +434,7 @@ impl MarkdownView {
                 });
             });
         ui.ctx()
-            .output_mut(|output| drop_unsafe_links(&mut output.commands, first_new));
+            .output_mut(|output| take_local_link(&mut output.commands, first_new))
     }
 }
 
@@ -496,7 +529,9 @@ mod tests {
             ..MarkdownView::default()
         };
         let mut harness = egui_kittest::Harness::new_ui_state(
-            |ui, view: &mut MarkdownView| view.show(ui, "id", 13.0),
+            |ui, view: &mut MarkdownView| {
+                view.show(ui, "id", 13.0);
+            },
             view,
         );
         harness.run();
@@ -546,6 +581,32 @@ mod tests {
     }
 
     #[test]
+    fn local_links_are_those_without_a_url_scheme() {
+        for url in [
+            "docs/usage.md",
+            "./a b.md#part",
+            "../up.md",
+            "/abs/x.md",
+            "C:/x.md",
+            "C:\\x.md",
+            "file.md?x=1",
+        ] {
+            assert!(is_local_link(url), "{url}");
+        }
+        for url in [
+            "",
+            "https://a.io",
+            "file:///x.md",
+            "javascript:x",
+            "data:text/html,x",
+            "//host/x.md",
+            "\\\\host\\x.md",
+        ] {
+            assert!(!is_local_link(url), "{url}");
+        }
+    }
+
+    #[test]
     fn markdown_filter_drops_only_new_unsafe_open_url_commands() {
         let open = |url: &str| egui::OutputCommand::OpenUrl(egui::OpenUrl::same_tab(url));
         let mut commands = vec![
@@ -554,8 +615,13 @@ mod tests {
             open("other.md"),
             open("https://a.io"),
             open("javascript:x"),
+            open("second.md"),
         ];
-        drop_unsafe_links(&mut commands, 2);
+        // The first new local link is handed back; it and every other unsafe one are dropped.
+        assert_eq!(
+            take_local_link(&mut commands, 2),
+            Some("other.md".to_owned())
+        );
         assert_eq!(
             commands,
             vec![

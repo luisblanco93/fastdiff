@@ -183,6 +183,54 @@ fn markdown_links_open_only_allowed_schemes() {
 }
 
 #[test]
+fn the_changes_notice_shows_only_in_the_changes_view() {
+    let notice = "No upstream commit: Unpushed shows commits.";
+    let mut app = document_viewer("/repo/README.md", "# Title");
+    app.tabs[0].notice = Some(notice.into());
+    let mut harness = harness(app);
+    assert!(harness.query_by_label(notice).is_none());
+    harness.state_mut().tabs[0].document_mode = false;
+    harness.run();
+    assert!(harness.query_by_label(notice).is_some());
+}
+
+#[test]
+fn a_link_in_a_repository_file_resolves_from_its_folder_and_the_root() {
+    let mut app = repository_viewer("docs/guide.md");
+    let tab = &mut app.tabs[0];
+    tab.root = "/repo".into();
+    tab.has_repository = true;
+    let opened = |link| tab.link_request(link).map(|request| request.repository);
+    assert_eq!(opened("usage.md").as_deref(), Some("/repo/docs/usage.md"));
+    assert_eq!(opened("/src/main.rs").as_deref(), Some("/repo/src/main.rs"));
+    assert_eq!(opened("../../out.md").as_deref(), Some("/out.md"));
+    assert_eq!(opened("#top"), None);
+}
+
+#[test]
+fn a_local_link_opens_its_file_in_a_document_tab_once() {
+    let text = "[usage](../docs/usage%20guide.md#theme) [anchor](#top)";
+    let mut harness = harness(document_viewer("/repo/notes/README.md", text));
+    harness.get_by_label("anchor").click();
+    harness.run();
+    assert_eq!(harness.state().tabs.len(), 1);
+    for _ in 0..2 {
+        harness.state_mut().selected_tab = 0;
+        harness.state_mut().sync_tab_activity();
+        // The opened tab shows a loading spinner, which keeps repainting.
+        harness.run_steps(2);
+        harness.get_by_label("usage").click();
+        harness.run_steps(2);
+        let app = harness.state();
+        assert_eq!(app.tabs.len(), 2, "each click opens or reuses one tab");
+        assert_eq!(app.selected_tab, 1);
+        let request = &app.tabs[1].request;
+        assert_eq!(request.target, OpenTarget::Document);
+        assert_eq!(request.repository, "/repo/docs/usage guide.md");
+    }
+}
+
+#[test]
 fn selected_markdown_file_in_git_diff_offers_rendered_but_other_files_do_not() {
     let harness = harness(repository_viewer("docs/README.md"));
     assert!(harness.query_by_label("Preview").is_some());
