@@ -12,7 +12,14 @@ use crate::{
 };
 use fastdiff_cli::{IpcServer, OpenRequest, OpenTarget};
 use fastdiff_core::{FileChange, GitPath, ReflogList, ReflogRequest, RowKind, View};
-use std::{sync::Arc, thread::JoinHandle, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread::JoinHandle,
+    time::Duration,
+};
 
 /// Breathing room above and below the toolbar rows, as in the approved design.
 const TOOLBAR_TOP_GAP: f32 = 3.0;
@@ -40,6 +47,7 @@ mod reflog;
 mod reflog_paging_tests;
 mod repository_identity;
 mod shortcuts;
+mod tab_motion;
 mod tabs;
 #[cfg(test)]
 mod tabs_tests;
@@ -76,7 +84,17 @@ fn version_label() -> String {
     format!("v{}", env!("CARGO_PKG_VERSION"))
 }
 
+/// Source of tab ids. A tab keeps its id when it moves in the strip.
+static NEXT_TAB_ID: AtomicU64 = AtomicU64::new(0);
+
+fn next_tab_id() -> u64 {
+    NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 pub struct ReviewTab {
+    /// Identity that survives reordering. egui ids that hold per-tab state (scroll offsets, panel
+    /// heights, disclosure state) are keyed by it, not by the tab's position in the strip.
+    id: u64,
     request: OpenRequest,
     root: String,
     has_repository: bool,
@@ -120,6 +138,7 @@ impl ReviewTab {
         let worker = Worker::spawn(request.clone(), context.clone());
         let reveal_requested = request.file.is_some();
         Self {
+            id: next_tab_id(),
             root: request.repository.clone(),
             has_repository: request.target == OpenTarget::Repository,
             document_mode: request.target == OpenTarget::Document,
@@ -729,6 +748,27 @@ impl Fastdiff {
         }
     }
 
+    /// Moves the tab at `from` to position `to`. The selection follows its tab, and each tab keeps
+    /// its own foreground flag, so a reorder never reloads anything.
+    fn move_tab(&mut self, from: usize, to: usize) {
+        let last = self.tabs.len().saturating_sub(1);
+        if from == to || from > last || to > last {
+            return;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        let selected = self.selected_tab;
+        self.selected_tab = if selected == from {
+            to
+        } else if from < selected && selected <= to {
+            selected - 1
+        } else if to <= selected && selected < from {
+            selected + 1
+        } else {
+            selected
+        };
+    }
+
     fn close_tab(&mut self, index: usize) {
         if let Some(worker) = self.tabs[index].worker.take()
             && let Some(thread) = worker.retire()
@@ -930,9 +970,7 @@ impl Fastdiff {
                 .resizable(true)
                 .default_width(260.0_f32.min(maximum_sidebar))
                 .width_range(140.0_f32.min(maximum_sidebar)..=maximum_sidebar)
-                .show(context, |ui| {
-                    Self::sidebar(tab, ui, self.selected_tab, self.preferences.theme)
-                });
+                .show(context, |ui| Self::sidebar(tab, ui, self.preferences.theme));
         }
         egui::CentralPanel::default().show(context, |ui| {
             let markdown_eligible = tab.markdown_eligible();
@@ -985,7 +1023,7 @@ impl Fastdiff {
                     // The id omits the document, so a reload keeps the scroll position.
                     tab.markdown.show(
                         ui,
-                        ("markdown", self.selected_tab, &markdown_path),
+                        ("markdown", tab.id, &markdown_path),
                         self.preferences.font_size,
                     );
                 } else {
@@ -993,7 +1031,7 @@ impl Fastdiff {
                         ui,
                         egui::Id::new((
                             "diff",
-                            self.selected_tab,
+                            tab.id,
                             Arc::as_ptr(&presentation.document),
                             tab.view as u8,
                         )),
@@ -1255,7 +1293,7 @@ impl Fastdiff {
         });
     }
 
-    fn sidebar(tab: &mut ReviewTab, ui: &mut egui::Ui, tab_index: usize, theme: bool) {
+    fn sidebar(tab: &mut ReviewTab, ui: &mut egui::Ui, theme: bool) {
         let height = ui.available_height();
         let header_height = ui.spacing().interact_size.y + 8.0;
         let panel_height = if tab.request.target == OpenTarget::Document {
@@ -1265,11 +1303,8 @@ impl Fastdiff {
         } else {
             header_height
         };
-        let panel = egui::TopBottomPanel::bottom(egui::Id::new((
-            "reflog-panel",
-            tab_index,
-            tab.reflog_open,
-        )));
+        let panel =
+            egui::TopBottomPanel::bottom(egui::Id::new(("reflog-panel", tab.id, tab.reflog_open)));
         let panel = if tab.reflog_open && tab.request.target != OpenTarget::Document {
             panel
                 .resizable(true)
@@ -1280,9 +1315,9 @@ impl Fastdiff {
         };
         panel.show_inside(ui, |ui| {
             let response = egui::CollapsingHeader::new("Reflog")
-                .id_salt(("reflog-disclosure", tab_index))
+                .id_salt(("reflog-disclosure", tab.id))
                 .open(Some(tab.reflog_open))
-                .show(ui, |ui| tab.show_reflog(ui, tab_index, theme));
+                .show(ui, |ui| tab.show_reflog(ui, theme));
             if response.header_response.clicked() {
                 tab.toggle_reflog();
             }

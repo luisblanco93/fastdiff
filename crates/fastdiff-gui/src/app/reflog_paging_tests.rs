@@ -158,7 +158,7 @@ fn reflog_paging_visible_final_rows_start_automatic_loading() {
     let tab = loaded();
     let mut harness = egui_kittest::Harness::new_state(
         |context, tab| {
-            egui::CentralPanel::default().show(context, |ui| tab.show_reflog(ui, 0, false));
+            egui::CentralPanel::default().show(context, |ui| tab.show_reflog(ui, false));
         },
         tab,
     );

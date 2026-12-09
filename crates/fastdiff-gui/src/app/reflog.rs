@@ -84,7 +84,7 @@ impl ReviewTab {
         true
     }
 
-    pub(super) fn show_reflog(&mut self, ui: &mut egui::Ui, tab_index: usize, theme: bool) {
+    pub(super) fn show_reflog(&mut self, ui: &mut egui::Ui, theme: bool) {
         if let Some(error) = &self.reflog_error {
             ui.add(
                 egui::Label::new(
@@ -126,7 +126,7 @@ impl ReviewTab {
         let branch_width = 160.0_f32.min(width * 0.3);
         let mut near_end = false;
         let scroll = egui::ScrollArea::vertical()
-            .id_salt(("reflog", tab_index))
+            .id_salt(("reflog", self.id))
             .auto_shrink([false, false]);
         let scroll = if self.reflog_scroll_reset {
             self.reflog_scroll_reset = false;

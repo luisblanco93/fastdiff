@@ -1,4 +1,5 @@
 //! The repository tab strip: identity tabs, their close controls and the window-wide controls beside them.
+use super::tab_motion::{self, TabMotion};
 use super::{Fastdiff, ReviewTab, theme_menu};
 use fastdiff_cli::OpenTarget;
 
@@ -13,6 +14,10 @@ const TAB_ICON_SIZE: f32 = 11.0;
 const TAB_CLOSE_GAP: f32 = 8.0;
 /// A folder suffix wider than this is truncated so it cannot push the close control away.
 const TAB_SUFFIX_MAX_WIDTH: f32 = 140.0;
+/// While a tab is dragged within this distance of the strip's edge, the strip scrolls that way.
+const TAB_DRAG_EDGE_ZONE: f32 = 24.0;
+/// Points the strip scrolls per frame while a dragged tab waits in the edge zone.
+const TAB_DRAG_EDGE_SCROLL_STEP: f32 = 8.0;
 
 struct TabView<'a> {
     title: &'a str,
@@ -26,6 +31,58 @@ struct TabView<'a> {
 enum TabAction {
     Select,
     Close,
+}
+
+/// Where a drawn tab sits, where it is painted, and whether the user is dragging it.
+struct TabHandle {
+    rect: egui::Rect,
+    painted: egui::Rect,
+    dragging: bool,
+}
+
+/// The tabs' slots as laid out this pass, and the one being dragged with where it is painted.
+#[derive(Default)]
+struct StripDrag {
+    rects: Vec<egui::Rect>,
+    dragged: Option<(usize, egui::Rect)>,
+}
+
+impl StripDrag {
+    fn record(&mut self, index: usize, handle: &TabHandle) {
+        self.rects.push(handle.rect);
+        if handle.dragging {
+            self.dragged = Some((index, handle.painted));
+        }
+    }
+
+    /// The dragged tab's current and next position, one step toward where it is painted. It
+    /// swaps as soon as its leading edge passes the middle of its neighbour, so the swap comes
+    /// at the same point wherever the tab was grabbed. The neighbour then sits on the other
+    /// side with its middle beyond the tab's trailing edge, so a still tab cannot swap back.
+    fn step(&self) -> Option<(usize, usize)> {
+        let (from, painted) = self.dragged?;
+        let passed_left = from > 0 && painted.left() < self.rects[from - 1].center().x;
+        let passed_right = self
+            .rects
+            .get(from + 1)
+            .is_some_and(|next| painted.right() > next.center().x);
+        match (passed_left, passed_right) {
+            (true, _) => Some((from, from - 1)),
+            (_, true) => Some((from, from + 1)),
+            _ => None,
+        }
+    }
+}
+
+/// How far to scroll the strip this frame while a tab is dragged near one of its ends.
+fn edge_scroll_delta(pointer_x: f32, viewport: egui::Rect) -> f32 {
+    if pointer_x < viewport.left() + TAB_DRAG_EDGE_ZONE {
+        TAB_DRAG_EDGE_SCROLL_STEP
+    } else if pointer_x > viewport.right() - TAB_DRAG_EDGE_ZONE {
+        -TAB_DRAG_EDGE_SCROLL_STEP
+    } else {
+        0.0
+    }
 }
 
 /// A solid, thin scroll bar for the tab strip. egui's default bar floats over the content, so on
@@ -95,10 +152,14 @@ pub(super) fn tab_suffixes(titles: &[&str]) -> Vec<Option<String>> {
 
 impl Fastdiff {
     pub(super) fn tab_bar(&mut self, ui: &mut egui::Ui) {
-        let reveal_selected = reveal_selected(ui, self.selected_tab, self.tabs.len());
+        let selection = self.selection();
+        let reveal_selected = reveal_selected(ui, selection);
         let titles = tab_titles(&self.tabs);
         let suffixes = tab_suffixes(&titles);
         let mut close = None;
+        let mut drag = StripDrag::default();
+        let slide_id = ui.id().with("tab-slide-until");
+        let slide = tab_motion::sliding(ui.ctx(), slide_id);
         // The tabs are created before the window-wide controls so keyboard and screen-reader
         // order reach them first. The controls sit at the right edge, so the tabs reserve the
         // width the controls had on the previous pass.
@@ -127,6 +188,11 @@ impl Fastdiff {
         let strip = egui::ScrollArea::horizontal()
             .id_salt("repository-tabs")
             .auto_shrink([false, true])
+            // A drag on a tab reorders it, so it must not also scroll the strip.
+            .scroll_source(egui::scroll_area::ScrollSource {
+                drag: false,
+                ..Default::default()
+            })
             .show(&mut tabs_ui, |ui| {
                 // `ui.horizontal` is only as tall as a button and centres the 32 px tabs on that, which
                 // hangs them below the scroll area. A row of exactly the tab height keeps the tabs
@@ -137,6 +203,10 @@ impl Fastdiff {
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
+                        let motion = TabMotion {
+                            origin_x: ui.max_rect().min.x,
+                            slide,
+                        };
                         for (index, tab) in self.tabs.iter().enumerate() {
                             let title = titles[index];
                             let selected = index == self.selected_tab;
@@ -148,10 +218,19 @@ impl Fastdiff {
                                 is_document: tab.request.target == OpenTarget::Document,
                                 reveal: selected && reveal_selected,
                             };
-                            Self::tab(ui, view, |action| match action {
-                                TabAction::Select => self.selected_tab = index,
-                                TabAction::Close => close = Some(index),
-                            });
+                            // Child ids follow the tab, not its position, when tabs are reordered.
+                            let handle = ui
+                                .push_id(tab.id, |ui| {
+                                    Self::tab(ui, tab.id, view, motion, |action| match action {
+                                        TabAction::Select => self.selected_tab = index,
+                                        TabAction::Close => close = Some(index),
+                                    })
+                                })
+                                .inner;
+                            drag.record(index, &handle);
+                        }
+                        if drag.dragged.is_some() {
+                            scroll_strip_at_edge(ui);
                         }
                     },
                 );
@@ -176,54 +255,122 @@ impl Fastdiff {
             ui.data_mut(|data| data.insert_temp(id, measured));
             ui.ctx().request_discard("global controls changed width");
         } else if !overflow_changed {
-            let selection = (self.selected_tab, self.tabs.len());
+            // Read again: a click on a tab this pass already moved the selection, and storing
+            // it now keeps that click from scrolling the strip on the next pass.
+            let selection = self.selection();
             ui.data_mut(|data| data.insert_temp(selection_id(ui), selection));
         }
         ui.separator();
+        if drag.dragged.is_some() {
+            tab_motion::keep_sliding(ui.ctx(), slide_id);
+        }
+        let reorder = drag.step();
         if let Some(index) = close {
             self.close_tab(index);
         } else {
+            if let Some((from, to)) = reorder {
+                self.move_tab(from, to);
+            }
             self.sync_tab_activity();
         }
     }
 
-    fn tab(ui: &mut egui::Ui, view: TabView, mut act: impl FnMut(TabAction)) {
-        let TabView {
-            title,
-            name,
-            folder,
-            selected,
-            is_document,
-            reveal,
-        } = view;
-        let fill = if selected {
-            ui.visuals().widgets.inactive.weak_bg_fill
+    /// What the strip scrolls to: the selected tab's identity and how many tabs there are, so a
+    /// reorder, which changes neither, does not scroll the selected tab to the centre.
+    fn selection(&self) -> TabSelection {
+        (
+            self.tabs.get(self.selected_tab).map(|tab| tab.id),
+            self.tabs.len(),
+        )
+    }
+
+    fn tab(
+        ui: &mut egui::Ui,
+        tab_id: u64,
+        view: TabView,
+        motion: TabMotion,
+        act: impl FnMut(TabAction),
+    ) -> TabHandle {
+        let drag_id = egui::Id::new(("tab-drag", tab_id));
+        // The drag area is registered here, before the tab's buttons, with a rect that is
+        // replaced once the tab has its size. egui gives a click to the topmost widget that
+        // senses it, but ignores clicks on anything under a drag-only widget, so a drag area
+        // added after the buttons would swallow every click on the tab.
+        ui.interact(
+            egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO),
+            drag_id,
+            egui::Sense::DRAG,
+        );
+        let (slot, close, shift) = if ui.ctx().is_being_dragged(drag_id) {
+            Self::dragged_tab(ui, tab_id, view, motion, act)
         } else {
-            egui::Color32::TRANSPARENT
+            Self::resting_tab(ui, tab_id, view, motion, act)
         };
-        let frame = egui::Frame::new()
-            .fill(fill)
-            .corner_radius(egui::CornerRadius {
-                nw: 4,
-                ne: 4,
-                sw: 0,
-                se: 0,
-            })
-            .inner_margin(egui::Margin::symmetric(8, 4))
-            .show(ui, |ui| {
-                let mut hovered = tab_icon(ui, selected, is_document, &mut act);
-                ui.add_space(4.0);
-                hovered |= tab_label(ui, title, name, selected, &mut act);
-                if let Some(folder) = folder {
-                    ui.add_space(2.0);
-                    hovered |= tab_suffix(ui, folder, &mut act);
-                }
-                ui.add_space(TAB_CLOSE_GAP);
-                close_control(ui, name, selected || hovered, &mut act);
-            });
-        if selected {
-            selected_underline(ui, &frame.response, reveal);
+        // The close control is left out, so a press on it closes the tab and cannot start a drag.
+        // The drag area stays in the strip's layer and in the tab's slot while its tab is painted
+        // elsewhere: the layer a tab floats on takes no input, and a widget that moved with the
+        // pointer would lose the drag it is following.
+        let grip = slot.with_max_x(close.min.x);
+        let response = ui.interact(grip, drag_id, egui::Sense::DRAG);
+        if response.dragged() {
+            // A hand, not `Grabbing`: Windows shows `Grab` and `Grabbing` as the four-way move arrow.
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
+        TabHandle {
+            rect: slot,
+            painted: slot.translate(egui::vec2(shift, 0.0)),
+            dragging: response.dragged(),
+        }
+    }
+
+    /// A tab at rest or sliding into its slot: painted in the strip, shifted by the slide.
+    fn resting_tab(
+        ui: &mut egui::Ui,
+        tab_id: u64,
+        view: TabView,
+        motion: TabMotion,
+        act: impl FnMut(TabAction),
+    ) -> (egui::Rect, egui::Rect, f32) {
+        let shift = tab_motion::resting_shift(ui.ctx(), tab_id, motion, ui.cursor().min.x);
+        let (slot, close) = ui
+            .with_visual_transform(
+                egui::emath::TSTransform::from_translation(egui::vec2(shift, 0.0)),
+                |ui| tab_body(ui, view, false, act),
+            )
+            .inner;
+        (slot, close, shift)
+    }
+
+    /// The tab being dragged: painted on its own layer above the strip, following the pointer
+    /// sideways. Its slot stays in the strip's layout, marked by a faint placeholder.
+    fn dragged_tab(
+        ui: &mut egui::Ui,
+        tab_id: u64,
+        view: TabView,
+        motion: TabMotion,
+        act: impl FnMut(TabAction),
+    ) -> (egui::Rect, egui::Rect, f32) {
+        let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new(("tab-float", tab_id)));
+        let (slot, close) = ui
+            .scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {
+                tab_body(ui, view, true, act)
+            })
+            .inner;
+        let shift = tab_motion::dragged_shift(ui.ctx(), tab_id, motion, slot, ui.clip_rect());
+        let transform = egui::emath::TSTransform::from_translation(egui::vec2(shift, 0.0));
+        ui.ctx().transform_layer_shapes(layer, transform);
+        ui.painter().rect_filled(
+            slot,
+            tab_corner_radius(),
+            ui.visuals()
+                .widgets
+                .inactive
+                .weak_bg_fill
+                .gamma_multiply(0.5),
+        );
+        // The pointer may rest between events while the tab follows it.
+        ui.ctx().request_repaint();
+        (slot, close, shift)
     }
 
     /// Window-wide controls: they apply to every tab, so they sit beside the tabs, not in a tab's toolbar.
@@ -268,11 +415,26 @@ fn selection_id(ui: &egui::Ui) -> egui::Id {
     ui.id().with("selected-repository-tab")
 }
 
+/// The selected tab's id, if any, and the tab count.
+type TabSelection = (Option<u64>, usize);
+
 /// Whether the selection changed since the last kept pass, which is when the selected tab is
 /// scrolled into view. Read-only: a pass that is discarded must not consume the change.
-fn reveal_selected(ui: &egui::Ui, selected_tab: usize, tab_count: usize) -> bool {
-    let previous = ui.data(|data| data.get_temp::<(usize, usize)>(selection_id(ui)));
-    previous != Some((selected_tab, tab_count))
+fn reveal_selected(ui: &egui::Ui, selection: TabSelection) -> bool {
+    let previous = ui.data(|data| data.get_temp::<TabSelection>(selection_id(ui)));
+    previous != Some(selection)
+}
+
+/// Scrolls the strip toward an end while the pointer holds a dragged tab near it.
+fn scroll_strip_at_edge(ui: &egui::Ui) {
+    let Some(pointer) = ui.ctx().pointer_latest_pos() else {
+        return;
+    };
+    let delta = edge_scroll_delta(pointer.x, ui.clip_rect());
+    if delta != 0.0 {
+        ui.scroll_with_delta(egui::vec2(delta, 0.0));
+        ui.ctx().request_repaint();
+    }
 }
 
 /// The path each tab is named after: the file for a document tab, the repository root otherwise.
@@ -286,6 +448,57 @@ fn tab_titles(tabs: &[ReviewTab]) -> Vec<&str> {
             }
         })
         .collect()
+}
+
+fn tab_corner_radius() -> egui::CornerRadius {
+    egui::CornerRadius {
+        nw: 4,
+        ne: 4,
+        sw: 0,
+        se: 0,
+    }
+}
+
+/// The tab's frame, content and selection underline. Returns the frame's rect and the close
+/// control's rect. `lifted` is true while the tab is dragged and keeps its background.
+fn tab_body(
+    ui: &mut egui::Ui,
+    view: TabView,
+    lifted: bool,
+    mut act: impl FnMut(TabAction),
+) -> (egui::Rect, egui::Rect) {
+    let TabView {
+        title,
+        name,
+        folder,
+        selected,
+        is_document,
+        reveal,
+    } = view;
+    let fill = if selected || lifted {
+        ui.visuals().widgets.inactive.weak_bg_fill
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let frame = egui::Frame::new()
+        .fill(fill)
+        .corner_radius(tab_corner_radius())
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            let mut hovered = tab_icon(ui, selected, is_document, &mut act);
+            ui.add_space(4.0);
+            hovered |= tab_label(ui, title, name, selected, &mut act);
+            if let Some(folder) = folder {
+                ui.add_space(2.0);
+                hovered |= tab_suffix(ui, folder, &mut act);
+            }
+            ui.add_space(TAB_CLOSE_GAP);
+            close_control(ui, name, selected || hovered, &mut act)
+        });
+    if selected {
+        selected_underline(ui, &frame.response, reveal);
+    }
+    (frame.response.rect, frame.inner)
 }
 
 fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
@@ -400,7 +613,12 @@ fn tab_suffix(ui: &mut egui::Ui, folder: &str, act: &mut impl FnMut(TabAction)) 
 
 /// The ✕ button, painted by hand because egui's default fonts have no such glyph.
 /// `emphasized` is true while the tab is selected or hovered.
-fn close_control(ui: &mut egui::Ui, name: &str, emphasized: bool, act: &mut impl FnMut(TabAction)) {
+fn close_control(
+    ui: &mut egui::Ui,
+    name: &str,
+    emphasized: bool,
+    act: &mut impl FnMut(TabAction),
+) -> egui::Rect {
     let response = ui.add_sized([24.0, 24.0], egui::Button::new("").frame(false));
     let close_label = format!("Close {name} tab");
     response.widget_info(|| {
@@ -422,9 +640,11 @@ fn close_control(ui: &mut egui::Ui, name: &str, emphasized: bool, act: &mut impl
             stroke,
         );
     }
+    let rect = response.rect;
     if response.on_hover_text(close_label).clicked() {
         act(TabAction::Close);
     }
+    rect
 }
 
 fn selected_underline(ui: &egui::Ui, frame: &egui::Response, reveal: bool) {
