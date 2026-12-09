@@ -4,6 +4,18 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-09
+
+### Added
+
+- Drag a tab along the tab strip to reorder it. Neighbouring tabs slide aside as it passes them, and the pointer shows a hand while dragging.
+- A link to a local file in the Markdown preview, such as `docs/usage.md` or `../README.md`, now opens that file in a fastdiff tab, or switches to it if it is already open. Links resolve from the folder of the shown file, and a link starting with `/` resolves from the repository root. Links to a network share or another scheme are still ignored.
+
+### Changed
+
+- The Markdown preview looks more like VS Code: a wider 1280 px reading column, headings sized clearly apart from H1 to H6 with a line under H1 and H2, and top-level lists indented with their bullets and numbers lined up with the item text.
+- The "No upstream commit" note about the Unpushed view no longer shows while a tab shows a whole file or the Markdown preview.
+
 ## [1.4.1] - 2026-11-24
 
 ### Changed
