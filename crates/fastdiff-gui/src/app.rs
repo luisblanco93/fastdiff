@@ -11,7 +11,9 @@ use crate::{
     worker::{Event, Worker},
 };
 use fastdiff_cli::{IpcServer, OpenRequest, OpenTarget};
-use fastdiff_core::{FileChange, GitPath, ReflogList, ReflogRequest, RowKind, View};
+use fastdiff_core::{
+    FileChange, GitPath, PullRequestInfo, ReflogList, ReflogRequest, RowKind, View,
+};
 use std::{
     sync::{
         Arc,
@@ -43,6 +45,7 @@ mod markdown_links;
 mod markdown_tests;
 #[cfg(test)]
 mod path_tests;
+mod pull_request;
 mod reflog;
 #[cfg(test)]
 mod reflog_paging_tests;
@@ -57,6 +60,7 @@ use tabs::{
     TAB_SCROLL_BAR_GAP, TAB_SCROLL_BAR_WIDTH, tab_name, tab_strip_scroll_style, tab_suffixes,
 };
 mod theme_menu;
+
 #[cfg(test)]
 mod theme_menu_tests;
 
@@ -110,6 +114,8 @@ pub struct ReviewTab {
     branch: Option<String>,
     full_available: bool,
     notice: Option<String>,
+    /// Known once the pull request's first status arrives.
+    pull_request: Option<PullRequestInfo>,
     worker: Option<Worker>,
     foreground: bool,
     generation: u64,
@@ -153,8 +159,13 @@ impl ReviewTab {
             branch: None,
             full_available: true,
             notice: None,
+            pull_request: None,
             selected: request.file.clone(),
-            view: request.view,
+            view: if request.pull_request.is_some() {
+                View::Unpushed
+            } else {
+                request.view
+            },
             request,
             worker: Some(worker),
             foreground: true,
@@ -180,7 +191,10 @@ impl ReviewTab {
 
     fn refresh(&mut self) {
         if self.worker.as_ref().is_some_and(Worker::is_finished) {
-            self.request.view = self.view;
+            // A pull request tab always shows the Unpushed view; its request keeps the default.
+            if !self.is_pull_request() {
+                self.request.view = self.view;
+            }
             self.worker = Some(Worker::spawn(self.request.clone(), self.context.clone()));
             self.generation = 0;
         } else {
@@ -199,7 +213,8 @@ impl ReviewTab {
     }
 
     fn set_view(&mut self, view: View) {
-        if !self.has_repository || self.document_mode || self.view == view {
+        if !self.has_repository || self.document_mode || self.view == view || self.is_pull_request()
+        {
             return;
         }
         self.document_mode = false;
@@ -291,11 +306,15 @@ impl ReviewTab {
                 } if generation == self.generation => {
                     self.notice = message;
                 }
+                Event::PullRequest { generation, info } if generation == self.generation => {
+                    self.pull_request = Some(*info);
+                }
                 Event::Availability {
                     generation,
                     available,
                 } if generation == self.generation => {
-                    self.full_available = available;
+                    // A pull request has no working tree file to show.
+                    self.full_available = available && !self.is_pull_request();
                 }
                 Event::DocumentPath { generation, path } if generation == self.generation => {
                     if self.request.target == OpenTarget::Document && self.has_repository {
@@ -508,7 +527,7 @@ impl ReviewTab {
     }
 
     fn toggle_document(&mut self, document_mode: bool) {
-        if self.document_mode == document_mode {
+        if self.document_mode == document_mode || (document_mode && self.is_pull_request()) {
             return;
         }
         if !document_mode {
@@ -693,8 +712,13 @@ impl Fastdiff {
             let tab = &mut self.tabs[index];
             tab.reveal_requested = request.file.is_some();
             let document_mode = request.target == OpenTarget::Document;
+            let view = if tab.is_pull_request() {
+                tab.view
+            } else {
+                request.view
+            };
             if tab.document_mode != document_mode
-                || tab.view != request.view
+                || tab.view != view
                 || request
                     .file
                     .as_ref()
@@ -708,7 +732,7 @@ impl Fastdiff {
                 tab.markdown.clear();
             }
             tab.selected = request.file.or_else(|| tab.selected.clone());
-            tab.view = request.view;
+            tab.view = view;
             if tab.foreground {
                 tab.refresh();
             }
@@ -723,6 +747,7 @@ impl Fastdiff {
     fn matching_tab(&self, request: &OpenRequest, native_windows: bool) -> Option<usize> {
         self.tabs.iter().position(|tab| {
             repository_identity::same_repository(&tab.request, request, native_windows)
+                && tab.request.pull_request == request.pull_request
                 && tab.request.target == request.target
                 && same_wsl(&tab.request, request)
         })
@@ -735,8 +760,12 @@ impl Fastdiff {
                 continue;
             }
             tab.foreground = foreground;
+            // A pull request is fetched on open and on F5 only, so switching back reloads it
+            // only when nothing was shown yet.
             if foreground {
-                tab.refresh();
+                if !tab.is_pull_request() || tab.pull_request.is_none() {
+                    tab.refresh();
+                }
             } else {
                 tab.generation += 1;
                 tab.reflog_generation += 1;
@@ -978,6 +1007,9 @@ impl Fastdiff {
             let markdown_eligible = tab.markdown_eligible();
             let markdown_path = tab.document_location();
             Self::path_row(tab, ui, &mut self.preferences.unified);
+            if let Some(header) = tab.pull_request_header() {
+                ui.label(egui::RichText::new(header).strong());
+            }
             // The notice explains the changes list, so a whole-file view does not show it.
             if !tab.document_mode
                 && let Some(notice) = &tab.notice
@@ -1088,7 +1120,7 @@ impl Fastdiff {
                 Self::search_controls(tab, ui);
                 Self::mode_controls(tab, ui);
             });
-            if tab.has_repository {
+            if tab.has_repository && !tab.is_pull_request() {
                 ui.horizontal_wrapped(|ui| Self::view_controls(tab, ui, false));
             }
         }
@@ -1148,6 +1180,7 @@ impl Fastdiff {
         if ui
             .add_enabled(
                 tab.full_available
+                    && !tab.is_pull_request()
                     && (tab.selected.is_some() || tab.request.target == OpenTarget::Document),
                 egui::Button::selectable(tab.document_mode, "Full file"),
             )
@@ -1167,7 +1200,7 @@ impl Fastdiff {
     }
 
     fn view_controls(tab: &mut ReviewTab, ui: &mut egui::Ui, leading_separator: bool) {
-        if !tab.has_repository {
+        if !tab.has_repository || tab.is_pull_request() {
             return;
         }
         if leading_separator {
@@ -1323,15 +1356,19 @@ impl Fastdiff {
         } else {
             panel.exact_height(panel_height.min(height))
         };
-        panel.show_inside(ui, |ui| {
-            let response = egui::CollapsingHeader::new("Reflog")
-                .id_salt(("reflog-disclosure", tab.id))
-                .open(Some(tab.reflog_open))
-                .show(ui, |ui| tab.show_reflog(ui, theme));
-            if response.header_response.clicked() {
-                tab.toggle_reflog();
-            }
-        });
+        // A pull request's commits are fetched into private refs, so the branch reflog is
+        // not about it.
+        if !tab.is_pull_request() {
+            panel.show_inside(ui, |ui| {
+                let response = egui::CollapsingHeader::new("Reflog")
+                    .id_salt(("reflog-disclosure", tab.id))
+                    .open(Some(tab.reflog_open))
+                    .show(ui, |ui| tab.show_reflog(ui, theme));
+                if response.header_response.clicked() {
+                    tab.toggle_reflog();
+                }
+            });
+        }
         if tab.request.target == OpenTarget::Document {
             return;
         }

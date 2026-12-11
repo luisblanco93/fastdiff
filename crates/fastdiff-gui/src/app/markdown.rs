@@ -64,6 +64,7 @@ impl ReviewTab {
     pub(super) fn markdown_selectable(&self) -> bool {
         self.request.target == OpenTarget::Repository
             && self.has_repository
+            && !self.is_pull_request()
             && !self.document_mode
             && self
                 .selected

@@ -145,6 +145,7 @@ fn event_summary(event: &Event) -> String {
             format!("ReflogError(generation={generation}, {message})")
         }
         Event::Notice { generation, .. } => format!("Notice(generation={generation})"),
+        Event::PullRequest { generation, .. } => format!("PullRequest(generation={generation})"),
         Event::DocumentPath { generation, .. } => format!("DocumentPath(generation={generation})"),
         Event::Availability {
             generation,
@@ -170,6 +171,9 @@ pub(super) fn event_progress(event: &Event, generation: u64) -> EventProgress {
             generation: actual, ..
         }
         | Event::Notice {
+            generation: actual, ..
+        }
+        | Event::PullRequest {
             generation: actual, ..
         }
         | Event::DocumentPath {

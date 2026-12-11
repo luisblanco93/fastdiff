@@ -3,7 +3,7 @@ use fastdiff_core::{ReflogList, ReflogRequest};
 
 impl ReviewTab {
     pub(super) fn toggle_reflog(&mut self) {
-        if !self.has_repository {
+        if !self.has_repository || self.is_pull_request() {
             return;
         }
         self.reflog_open = !self.reflog_open;

@@ -155,7 +155,21 @@ impl Fastdiff {
         let selection = self.selection();
         let reveal_selected = reveal_selected(ui, selection);
         let titles = tab_titles(&self.tabs);
-        let suffixes = tab_suffixes(&titles);
+        // A pull request tab is named after the pull request, not its repository folder.
+        let labels: Vec<Option<String>> = self
+            .tabs
+            .iter()
+            .map(ReviewTab::pull_request_label)
+            .collect();
+        let keys: Vec<String> = titles
+            .iter()
+            .zip(&labels)
+            .map(|(title, label)| match label {
+                Some(label) => label.replace(['/', '\\'], "\u{2215}"),
+                None => (*title).to_owned(),
+            })
+            .collect();
+        let suffixes = tab_suffixes(&keys.iter().map(String::as_str).collect::<Vec<_>>());
         let mut close = None;
         let mut drag = StripDrag::default();
         let slide_id = ui.id().with("tab-slide-until");
@@ -212,7 +226,7 @@ impl Fastdiff {
                             let selected = index == self.selected_tab;
                             let view = TabView {
                                 title,
-                                name: tab_name(title),
+                                name: labels[index].as_deref().unwrap_or(tab_name(title)),
                                 folder: suffixes[index].as_deref(),
                                 selected,
                                 is_document: tab.request.target == OpenTarget::Document,

@@ -98,6 +98,7 @@ pub(super) fn fixture() -> ReviewTab {
         branch: None,
         full_available: true,
         notice: None,
+        pull_request: None,
         worker: None,
         foreground: true,
         generation: 7,

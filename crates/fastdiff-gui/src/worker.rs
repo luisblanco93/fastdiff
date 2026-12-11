@@ -11,7 +11,9 @@ use std::{
 };
 
 use fastdiff_cli::{Backend, OpenRequest, OpenTarget};
-use fastdiff_core::{CancelToken, DiffDocument, FileChange, ReflogList, ReflogRequest, View};
+use fastdiff_core::{
+    CancelToken, DiffDocument, FileChange, PullRequestInfo, ReflogList, ReflogRequest, View,
+};
 use unicode_width::UnicodeWidthChar;
 
 use crate::{
@@ -317,6 +319,10 @@ pub(crate) enum Event {
     Notice {
         generation: u64,
         message: Option<String>,
+    },
+    PullRequest {
+        generation: u64,
+        info: Box<PullRequestInfo>,
     },
     DocumentPath {
         generation: u64,
@@ -654,12 +660,18 @@ fn run_with_discovery(
     // metadata paths and registers the whole repository) and nothing needs it before the first
     // content is shown, so every native target creates it afterwards. The 2 s poll covers the
     // gap, and a document is re-read as soon as the watcher exists (see below).
-    let mut watcher_deferred = request.wsl.is_none();
+    // A pull request is fetched on open and on refresh only, and has no working tree to watch.
+    let pull_request = request.pull_request.clone();
+    let mut watcher_deferred = request.wsl.is_none() && pull_request.is_none();
     let mut watcher_deadline: Option<Instant> = None;
     let mut first_diff_shown = false;
     let mut watcher: Option<watch::WatchCoverage> = None;
     let mut generation = 0;
-    let mut view = request.view;
+    let mut view = if pull_request.is_some() {
+        View::Unpushed
+    } else {
+        request.view
+    };
     let mut next_poll = Instant::now();
     let mut next_git_poll = Instant::now();
     let mut git_owed = true;
@@ -1048,7 +1060,11 @@ fn run_with_discovery(
         if Instant::now() >= next_poll || dirty.is_some_and(|at| Instant::now() >= at) {
             let now = Instant::now();
             git_owed |= explicit_refresh || dirty.is_some_and(|at| now >= at);
-            let git_due = git_poll_due(document_path.is_some(), git_owed, now, next_git_poll);
+            let git_due = if pull_request.is_some() {
+                explicit_refresh
+            } else {
+                git_poll_due(document_path.is_some(), git_owed, now, next_git_poll)
+            };
             dirty = None;
             next_poll = now + Duration::from_secs(2);
             let token = shared.pending.lock().ok().and_then(|pending| {
@@ -1061,7 +1077,7 @@ fn run_with_discovery(
             let Some(token) = token else {
                 continue;
             };
-            if git_due && backend.has_repository() {
+            if git_due && backend.has_repository() && pull_request.is_none() {
                 match backend.current_branch(&token) {
                     Ok(branch) if !token.is_cancelled() => {
                         emit(&shared, &context, Event::Branch { generation, branch })
@@ -1151,19 +1167,33 @@ fn run_with_discovery(
             if !git_due || !backend.has_repository() {
                 continue;
             }
-            match backend.status_with_notice(view, &token) {
-                Ok((files, message)) if !token.is_cancelled() => {
+            let status = match &pull_request {
+                Some(spec) => backend.pull_request(spec, &token).map(|status| {
+                    let info = Event::PullRequest {
+                        generation,
+                        info: Box::new(status.info),
+                    };
+                    (status.files, status.notice, Some(info))
+                }),
+                None => backend
+                    .status_with_notice(view, &token)
+                    .map(|(files, notice)| (files, notice, None)),
+            };
+            match status {
+                Ok((files, message, info)) if !token.is_cancelled() => {
                     let Some(status) = current_status.prepare(files, &token) else {
                         continue;
                     };
                     let obsolete = prepared_cache.obsolete(view, &status.files, &token);
                     let mut retired = Vec::new();
                     let mut previous = None;
-                    let mut retired_events = [None, None];
+                    let mut retired_events = [None, None, None];
                     if let Ok(_active) = shared.active.lock()
                         && !token.is_cancelled()
                     {
                         retired = prepared_cache.remove_obsolete(&obsolete);
+                        retired_events[2] =
+                            info.and_then(|info| queue_event(&shared, &context, info));
                         retired_events[0] = queue_event(
                             &shared,
                             &context,
@@ -1191,14 +1221,20 @@ fn run_with_discovery(
                     }
                     drop((retired, previous, retired_events));
                 }
-                Err(error) if !token.is_cancelled() => emit(
-                    &shared,
-                    &context,
-                    Event::Error {
-                        generation,
-                        message: error.to_string(),
-                    },
-                ),
+                Err(error) if !token.is_cancelled() => {
+                    // A failed pull request fetch is not retried until the next explicit refresh.
+                    if pull_request.is_some() {
+                        explicit_refresh = false;
+                    }
+                    emit(
+                        &shared,
+                        &context,
+                        Event::Error {
+                            generation,
+                            message: error.to_string(),
+                        },
+                    );
+                }
                 _ => {}
             }
         }
