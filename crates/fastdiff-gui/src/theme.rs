@@ -130,6 +130,26 @@ pub struct StatusColors {
     pub reflog_branch: Color32,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct PullRequestStateColors {
+    pub open: Color32,
+    pub merged: Color32,
+    pub closed: Color32,
+    pub draft: Color32,
+}
+
+impl PullRequestStateColors {
+    /// The color for a state word from `PullRequestInfo`; an unknown state is drawn as draft gray.
+    pub fn for_state(&self, state: &str) -> Color32 {
+        match state {
+            "open" => self.open,
+            "merged" => self.merged,
+            "closed" => self.closed,
+            _ => self.draft,
+        }
+    }
+}
+
 impl Theme {
     pub fn visuals(&self) -> Visuals {
         let mut visuals = match self.appearance {
@@ -166,6 +186,25 @@ impl Theme {
         widgets.hovered.bg_stroke.color = chrome.accent;
         widgets.active.bg_stroke.color = chrome.accent;
         visuals
+    }
+
+    /// Pull request state colors: GitHub's own, one set per appearance. They only draw text
+    /// and a 1px outline, never a fill.
+    pub fn pull_request_state(&self) -> PullRequestStateColors {
+        match self.appearance {
+            Appearance::Dark => PullRequestStateColors {
+                open: Color32::from_rgb(0x3F, 0xB9, 0x50),
+                merged: Color32::from_rgb(0xA3, 0x71, 0xF7),
+                closed: Color32::from_rgb(0xF8, 0x51, 0x49),
+                draft: Color32::from_rgb(0x91, 0x98, 0xA1),
+            },
+            Appearance::Light => PullRequestStateColors {
+                open: Color32::from_rgb(0x1A, 0x7F, 0x37),
+                merged: Color32::from_rgb(0x82, 0x50, 0xDF),
+                closed: Color32::from_rgb(0xD1, 0x24, 0x2F),
+                draft: Color32::from_rgb(0x59, 0x63, 0x6E),
+            },
+        }
     }
 
     /// Tab underline and icon color.

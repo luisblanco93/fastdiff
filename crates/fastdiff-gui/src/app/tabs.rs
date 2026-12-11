@@ -19,12 +19,20 @@ const TAB_DRAG_EDGE_ZONE: f32 = 24.0;
 /// Points the strip scrolls per frame while a dragged tab waits in the edge zone.
 const TAB_DRAG_EDGE_SCROLL_STEP: f32 = 8.0;
 
+/// What a tab shows, which decides its icon.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TabKind {
+    Repository,
+    Document,
+    PullRequest,
+}
+
 struct TabView<'a> {
     title: &'a str,
     name: &'a str,
     folder: Option<&'a str>,
     selected: bool,
-    is_document: bool,
+    kind: TabKind,
     reveal: bool,
 }
 
@@ -229,7 +237,13 @@ impl Fastdiff {
                                 name: labels[index].as_deref().unwrap_or(tab_name(title)),
                                 folder: suffixes[index].as_deref(),
                                 selected,
-                                is_document: tab.request.target == OpenTarget::Document,
+                                kind: if tab.is_pull_request() {
+                                    TabKind::PullRequest
+                                } else if tab.request.target == OpenTarget::Document {
+                                    TabKind::Document
+                                } else {
+                                    TabKind::Repository
+                                },
                                 reveal: selected && reveal_selected,
                             };
                             // Child ids follow the tab, not its position, when tabs are reordered.
@@ -486,7 +500,7 @@ fn tab_body(
         name,
         folder,
         selected,
-        is_document,
+        kind,
         reveal,
     } = view;
     let fill = if selected || lifted {
@@ -499,7 +513,7 @@ fn tab_body(
         .corner_radius(tab_corner_radius())
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
-            let mut hovered = tab_icon(ui, selected, is_document, &mut act);
+            let mut hovered = tab_icon(ui, selected, kind, &mut act);
             ui.add_space(4.0);
             hovered |= tab_label(ui, title, name, selected, &mut act);
             if let Some(folder) = folder {
@@ -515,7 +529,7 @@ fn tab_body(
     (frame.response.rect, frame.inner)
 }
 
-fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
+pub(super) fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
     if response.has_focus() {
         ui.painter().rect_stroke(
             response.rect,
@@ -539,7 +553,7 @@ fn text_width(ui: &egui::Ui, text: &str, style: egui::TextStyle, color: egui::Co
 fn tab_icon(
     ui: &mut egui::Ui,
     selected: bool,
-    is_document: bool,
+    kind: TabKind,
     act: &mut impl FnMut(TabAction),
 ) -> bool {
     // Allocate the full label height so the icon centers on the name. CLICK without
@@ -555,10 +569,10 @@ fn tab_icon(
     } else {
         ui.visuals().weak_text_color()
     };
-    if is_document {
-        crate::sidebar::document_icon(ui, icon, color);
-    } else {
-        crate::sidebar::folder_icon(ui, icon, false, color);
+    match kind {
+        TabKind::Document => crate::sidebar::document_icon(ui, icon, color),
+        TabKind::PullRequest => crate::sidebar::pull_request_icon(ui, icon, color),
+        TabKind::Repository => crate::sidebar::folder_icon(ui, icon, false, color),
     }
     response.hovered()
 }

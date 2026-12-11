@@ -13,7 +13,7 @@ use std::{
 const DEFAULT_REMOTE: &str = "origin";
 const SMALL_OUTPUT_LIMIT: usize = 64 * 1024;
 const GH_OUTPUT_LIMIT: usize = 256 * 1024;
-const GH_FIELDS: &str = "number,title,author,state,baseRefName,headRefName";
+const GH_FIELDS: &str = "number,title,author,state,isDraft,baseRefName,headRefName";
 /// Same bound as the WSL helper's wait for a pull request.
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(180);
 const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
@@ -55,6 +55,7 @@ struct GhPullRequest {
     title: Option<String>,
     author: Option<GhAuthor>,
     state: Option<String>,
+    is_draft: Option<bool>,
     base_ref_name: String,
     head_ref_name: Option<String>,
 }
@@ -68,6 +69,9 @@ impl GhPullRequest {
             .and_then(|author| author.login)
             .map(|login| clean(&login));
         info.state = self.state.map(|state| clean(&state).to_ascii_lowercase());
+        if info.state.as_deref() == Some("open") && self.is_draft == Some(true) {
+            info.state = Some("draft".into());
+        }
         info.base = Some(self.base_ref_name);
         info.head = self.head_ref_name.map(|head| clean(&head));
     }
@@ -553,7 +557,7 @@ mod tests {
         }
 
         let json = br#"{"number":7,"title":"Fix it","author":{"login":"octo","is_bot":false},
-            "state":"OPEN","baseRefName":"main","headRefName":"fix","url":"https://example.test"}"#;
+            "state":"OPEN","isDraft":true,"baseRefName":"main","headRefName":"fix","url":"https://example.test"}"#;
         let details = parse_gh_details(json, 7).unwrap();
         assert_eq!(details.title.as_deref(), Some("Fix it"));
         assert_eq!(
@@ -561,6 +565,18 @@ mod tests {
             Some("octo")
         );
         assert_eq!(details.state.as_deref(), Some("OPEN"));
+        let mut info = PullRequestInfo {
+            number: 7,
+            repository: None,
+            via_origin: false,
+            title: None,
+            author: None,
+            state: None,
+            base: None,
+            head: None,
+        };
+        parse_gh_details(json, 7).unwrap().fill(&mut info);
+        assert_eq!(info.state.as_deref(), Some("draft"));
         assert_eq!(
             (
                 details.base_ref_name.as_str(),

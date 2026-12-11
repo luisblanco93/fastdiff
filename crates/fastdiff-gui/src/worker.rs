@@ -668,7 +668,7 @@ fn run_with_discovery(
     let mut watcher: Option<watch::WatchCoverage> = None;
     let mut generation = 0;
     let mut view = if pull_request.is_some() {
-        View::Unpushed
+        View::PullRequest
     } else {
         request.view
     };

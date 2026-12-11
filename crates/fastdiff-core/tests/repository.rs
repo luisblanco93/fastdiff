@@ -1764,11 +1764,12 @@ fn pull_request_fetches_into_private_refs_and_refreshes() {
     let committed = status.files[0].committed.as_ref().unwrap();
     assert_eq!(committed.base, git_text(root, &["rev-parse", "main~1"]));
     assert_eq!(committed.head, git_text(root, &["rev-parse", "pr"]));
-    let patch = &repository
-        .diff(&status.files[0], View::Unpushed, &cancel)
+    let comparison = &repository
+        .diff(&status.files[0], View::PullRequest, &cancel)
         .unwrap()
-        .comparisons[0]
-        .patch;
+        .comparisons[0];
+    assert_eq!(comparison.label, "Pull request");
+    let patch = &comparison.patch;
     assert!(patch.contains("-base") && patch.contains("+pr"));
 
     let refs_after = git_text(root, &["for-each-ref", "--format=%(refname) %(objectname)"]);
@@ -1796,7 +1797,7 @@ fn pull_request_fetches_into_private_refs_and_refreshes() {
         .find(|file| file.path.0 == b"b")
         .unwrap();
     let patch = &repository
-        .diff(b, View::Unpushed, &cancel)
+        .diff(b, View::PullRequest, &cancel)
         .unwrap()
         .comparisons[0]
         .patch;

@@ -111,6 +111,10 @@ impl Repository {
         view: View,
         cancel: &CancelToken,
     ) -> Result<(Vec<FileChange>, Option<String>)> {
+        // A pull request has its own status, `pull_request`; it has no working tree changes.
+        if view == View::PullRequest {
+            return Ok((Vec::new(), None));
+        }
         let mut metadata = ReviewMetadata::default();
         let (committed, notice) = if matches!(view, View::All | View::Unpushed) {
             self.unpushed(view, &mut metadata, cancel)?
@@ -146,7 +150,9 @@ impl Repository {
         if let Some(old) = &change.old_path {
             old.relative_path()?;
         }
-        if view != View::Unpushed && (change.staged || change.unstaged) {
+        // Unpushed and pull request files are committed comparisons only.
+        let committed_only = matches!(view, View::Unpushed | View::PullRequest);
+        if !committed_only && (change.staged || change.unstaged) {
             self.validate_path(&change.path)?;
             if let Some(old) = &change.old_path {
                 self.validate_path(old)?;
@@ -156,12 +162,17 @@ impl Repository {
             filter_overrides: self.cached_filter_overrides(),
         };
         let mut comparisons = Vec::new();
-        if matches!(view, View::All | View::Unpushed)
+        if matches!(view, View::All | View::Unpushed | View::PullRequest)
             && let Some(committed) = &change.committed
         {
-            comparisons.push(self.committed_comparison(committed, &mut metadata, cancel)?);
+            let label = if view == View::PullRequest {
+                "Pull request"
+            } else {
+                "Unpushed"
+            };
+            comparisons.push(self.committed_comparison(committed, label, &mut metadata, cancel)?);
         }
-        if change.conflict && view != View::Unpushed {
+        if change.conflict && !committed_only {
             comparisons.push(patch::summary(
                 "Conflict",
                 "Merge conflict: resolve the index conflict before a normal comparison is available.",
@@ -302,6 +313,7 @@ impl Repository {
     fn committed_comparison(
         &self,
         committed: &CommittedComparison,
+        label: &str,
         metadata: &mut ReviewMetadata,
         cancel: &CancelToken,
     ) -> Result<Comparison> {
@@ -353,21 +365,21 @@ impl Repository {
         );
         if oversized? {
             return Ok(patch::summary(
-                "Unpushed",
+                label,
                 "File exceeds the 10 MiB automatic text loading limit.",
             ));
         }
         let bytes = match patch? {
             Err(Error::OutputLimit) => {
                 return Ok(patch::summary(
-                    "Unpushed",
+                    label,
                     "Patch exceeds the 2 MiB automatic preview limit.",
                 ));
             }
             result => checked(result?)?,
         };
         Ok(patch::parse(
-            "Unpushed",
+            label,
             String::from_utf8_lossy(&bytes).into_owned(),
             MAX_DIFF_ROWS,
         ))

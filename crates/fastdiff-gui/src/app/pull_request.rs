@@ -1,27 +1,161 @@
-//! What a pull request tab shows: its name in the tab strip and the header above the changes.
-use super::ReviewTab;
+//! What a pull request tab shows: its name in the tab strip, the toolbar button, the header above
+//! the changes, and the status bar entry.
+use super::{ReviewTab, tabs::focus_ring};
+use crate::sidebar::pull_request_icon;
+use egui::{Align, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2, vec2};
 use fastdiff_core::{PullRequestInfo, PullRequestSpec};
+
+/// The glyph's size in the tab strip, toolbar button, header and status bar.
+const GLYPH_SIZE: f32 = 11.0;
+const ROW_HEIGHT: f32 = 24.0;
+const BUTTON_PADDING: f32 = 6.0;
 
 impl ReviewTab {
     pub(super) fn is_pull_request(&self) -> bool {
         self.request.pull_request.is_some()
     }
 
+    fn pull_request_number(&self) -> Option<u64> {
+        self.request.pull_request.as_ref().map(|spec| spec.number)
+    }
+
     /// The tab name: "PR #123", with the title once it is known.
     pub(super) fn pull_request_label(&self) -> Option<String> {
-        let spec = self.request.pull_request.as_ref()?;
         let title = self
             .pull_request
             .as_ref()
             .and_then(|info| info.title.as_deref());
-        Some(label(spec.number, title))
+        Some(label(self.pull_request_number()?, title))
     }
 
-    /// One line above the changes with what is known about the pull request.
-    pub(super) fn pull_request_header(&self) -> Option<String> {
-        let spec = self.request.pull_request.as_ref()?;
-        Some(header(spec.number, self.pull_request.as_ref()))
+    /// The status bar text: the pull request's source branch, or its number until that is known.
+    pub(super) fn pull_request_status_text(&self) -> Option<String> {
+        let number = self.pull_request_number()?;
+        let head = self
+            .pull_request
+            .as_ref()
+            .and_then(|info| info.head.clone());
+        Some(head.unwrap_or_else(|| format!("PR #{number}")))
     }
+}
+
+/// The toolbar's one selected button, where a local tab has its Git views.
+pub(super) fn toolbar_button(tab: &ReviewTab, ui: &mut Ui) {
+    let Some(number) = tab.pull_request_number() else {
+        return;
+    };
+    let text = format!("PR #{number}");
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let color = ui.visuals().selection.stroke.color;
+    let galley = ui.painter().layout_no_wrap(text.clone(), font, color);
+    let size = vec2(
+        BUTTON_PADDING * 2.0 + GLYPH_SIZE + 5.0 + galley.size().x,
+        ui.spacing().interact_size.y.min(18.0),
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    ui.painter()
+        .rect_filled(rect, 2.0, ui.visuals().selection.bg_fill);
+    let glyph = Rect::from_center_size(
+        egui::pos2(
+            rect.left() + BUTTON_PADDING + GLYPH_SIZE / 2.0,
+            rect.center().y,
+        ),
+        Vec2::splat(GLYPH_SIZE),
+    );
+    pull_request_icon(ui, glyph, color);
+    ui.painter().galley(
+        egui::pos2(glyph.right() + 5.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, true, &text)
+    });
+    focus_ring(ui, &response);
+    response.on_hover_text(format!("Pull request #{number}"));
+}
+
+/// The status bar entry that stands where a local tab shows its branch.
+pub(super) fn status_entry(ui: &mut Ui, text: &str) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(GLYPH_SIZE, 18.0), Sense::hover());
+        pull_request_icon(
+            ui,
+            Rect::from_center_size(rect.center(), Vec2::splat(GLYPH_SIZE)),
+            ui.visuals().text_color(),
+        );
+        // Like the branch name: truncated with the full text on hover, left aligned.
+        let width = super::BRANCH_LABEL_MAX_WIDTH.min(ui.available_width() * 0.5);
+        ui.allocate_ui_with_layout(
+            vec2(width, 18.0),
+            Layout::left_to_right(Align::Center).with_main_align(Align::Min),
+            |ui| {
+                super::highlight::highlightable_label(ui, "pull-request", text, RichText::new(text))
+            },
+        );
+    });
+}
+
+/// Two rows above the path: the glyph, number, title and state, then what the pull request does.
+pub(super) fn show_header(tab: &ReviewTab, ui: &mut Ui) {
+    let (Some(number), Some(info)) = (tab.pull_request_number(), tab.pull_request.as_ref()) else {
+        if let Some(number) = tab.pull_request_number() {
+            header_title_row(ui, number, None, None);
+            ui.separator();
+        }
+        return;
+    };
+    header_title_row(ui, number, info.title.as_deref(), info.state.as_deref());
+    let line = sentence(info);
+    ui.add(egui::Label::new(RichText::new(&line).weak()).truncate())
+        .on_hover_text(line);
+    ui.separator();
+}
+
+fn header_title_row(ui: &mut Ui, number: u64, title: Option<&str>, state: Option<&str>) {
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), ROW_HEIGHT),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            if let Some(state) = state {
+                state_badge(ui, state);
+            }
+            let left = Layout::left_to_right(Align::Center).with_main_align(Align::Min);
+            ui.with_layout(left, |ui| {
+                let (slot, _) =
+                    ui.allocate_exact_size(vec2(GLYPH_SIZE, ROW_HEIGHT), Sense::hover());
+                pull_request_icon(
+                    ui,
+                    Rect::from_center_size(slot.center(), Vec2::splat(GLYPH_SIZE)),
+                    ui.visuals().weak_text_color(),
+                );
+                ui.label(RichText::new(format!("#{number}")).weak());
+                let title = title.unwrap_or("Pull request");
+                ui.add(egui::Label::new(RichText::new(title).strong()).truncate())
+                    .on_hover_text(title);
+            });
+        },
+    );
+}
+
+/// The state word in its GitHub color: text and a 1px outline, never a fill.
+fn state_badge(ui: &mut Ui, state: &str) {
+    let colors = crate::theme::active(ui.ctx())
+        .app_theme()
+        .pull_request_state();
+    let color = colors.for_state(state);
+    let mut word = state.to_owned();
+    if let Some(first) = word.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    egui::Frame::new()
+        .stroke(Stroke::new(1.0, color))
+        .corner_radius(2.0)
+        .inner_margin(egui::Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(word).small().color(color)).selectable(false));
+        });
 }
 
 /// Whether a tab that opened `existing` is already showing the pull request `incoming` asks
@@ -53,30 +187,37 @@ pub(super) fn same_pull_request(
     }
 }
 
+/// What the pull request does, in words: no arrows, which the UI font cannot draw.
+pub(super) fn sentence(info: &PullRequestInfo) -> String {
+    let Some(base) = &info.base else {
+        return String::new();
+    };
+    if info.head.is_none() && info.state.is_none() {
+        return format!("Compared with {base} (default branch)");
+    }
+    let into = match &info.head {
+        Some(head) => format!("{head} into {base}"),
+        None => format!("into {base}"),
+    };
+    let author = info.author.as_deref();
+    match info.state.as_deref() {
+        Some("merged") => match author {
+            Some(author) => format!("{author} merged {into}"),
+            None => format!("Merged {into}"),
+        },
+        Some("closed") => format!("Closed: {into}"),
+        _ => match author {
+            Some(author) => format!("{author} wants to merge {into}"),
+            None => format!("Wants to merge {into}"),
+        },
+    }
+}
+
 fn label(number: u64, title: Option<&str>) -> String {
     match title {
         Some(title) => format!("PR #{number}: {title}"),
         None => format!("PR #{number}"),
     }
-}
-
-fn header(number: u64, info: Option<&PullRequestInfo>) -> String {
-    let Some(info) = info else {
-        return format!("PR #{number}");
-    };
-    let mut parts = vec![label(number, info.title.as_deref())];
-    match (&info.base, &info.head) {
-        (Some(base), Some(head)) => parts.push(format!("{base} \u{2190} {head}")),
-        (Some(base), None) => parts.push(format!("into {base}")),
-        _ => {}
-    }
-    if let Some(author) = &info.author {
-        parts.push(format!("by {author}"));
-    }
-    if let Some(state) = &info.state {
-        parts.push(state.clone());
-    }
-    parts.join("  \u{b7}  ")
 }
 
 #[cfg(test)]
@@ -137,5 +278,59 @@ mod tests {
             Some(&by_upstream),
             Some(&spec(None, 5))
         ));
+    }
+
+    #[test]
+    fn header_sentences_name_the_branches_without_arrows() {
+        let info =
+            |state: Option<&str>, author: Option<&str>, head: Option<&str>| PullRequestInfo {
+                number: 5,
+                repository: None,
+                via_origin: true,
+                title: Some("Fix it".into()),
+                author: author.map(Into::into),
+                state: state.map(Into::into),
+                base: Some("main".into()),
+                head: head.map(Into::into),
+            };
+        let cases = [
+            (
+                info(Some("open"), Some("octo"), Some("fix")),
+                "octo wants to merge fix into main",
+            ),
+            (
+                info(Some("draft"), Some("octo"), Some("fix")),
+                "octo wants to merge fix into main",
+            ),
+            (
+                info(Some("open"), None, Some("fix")),
+                "Wants to merge fix into main",
+            ),
+            (
+                info(Some("open"), Some("octo"), None),
+                "octo wants to merge into main",
+            ),
+            (
+                info(Some("merged"), Some("octo"), Some("fix")),
+                "octo merged fix into main",
+            ),
+            (
+                info(Some("merged"), None, Some("fix")),
+                "Merged fix into main",
+            ),
+            (
+                info(Some("closed"), Some("octo"), Some("fix")),
+                "Closed: fix into main",
+            ),
+            (
+                info(None, None, None),
+                "Compared with main (default branch)",
+            ),
+        ];
+        for (info, expected) in cases {
+            let line = sentence(&info);
+            assert_eq!(line, expected);
+            assert!(!line.contains(['\u{2190}', '\u{2192}']));
+        }
     }
 }

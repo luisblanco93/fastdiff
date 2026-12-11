@@ -220,3 +220,39 @@ pub(crate) fn document_icon(ui: &Ui, rect: Rect, color: Color32) {
         );
     }
 }
+
+/// A pull request: two branch dots joined on the left, a third on the right whose line bends
+/// toward them with an arrowhead. Drawn like the other tab icons, 11px square.
+pub(crate) fn pull_request_icon(ui: &Ui, rect: Rect, color: Color32) {
+    const RADIUS: f32 = 1.6;
+    let stroke = Stroke::new(1.1, color);
+    let painter = ui.painter();
+    let left = rect.left() + 2.4;
+    let right = rect.right() - 2.4;
+    let top = rect.top() + 2.4;
+    let bottom = rect.bottom() - 2.4;
+    for center in [pos2(left, top), pos2(left, bottom), pos2(right, bottom)] {
+        painter.circle_stroke(center, RADIUS, stroke);
+    }
+    painter.line_segment(
+        [pos2(left, top + RADIUS), pos2(left, bottom - RADIUS)],
+        stroke,
+    );
+    let bend = top;
+    painter.add(egui::Shape::line(
+        vec![
+            pos2(right, bottom - RADIUS),
+            pos2(right, bend),
+            pos2(right - 3.0, bend),
+        ],
+        stroke,
+    ));
+    painter.add(egui::Shape::line(
+        vec![
+            pos2(right - 1.6, bend - 1.6),
+            pos2(right - 3.2, bend),
+            pos2(right - 1.6, bend + 1.6),
+        ],
+        stroke,
+    ));
+}

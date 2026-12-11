@@ -162,7 +162,7 @@ impl ReviewTab {
             pull_request: None,
             selected: request.file.clone(),
             view: if request.pull_request.is_some() {
-                View::Unpushed
+                View::PullRequest
             } else {
                 request.view
             },
@@ -899,6 +899,9 @@ impl Fastdiff {
         let tab = &mut self.tabs[self.selected_tab];
         egui::TopBottomPanel::bottom("status").show(context, |ui| {
             ui.horizontal(|ui| {
+                if let Some(head) = tab.pull_request_status_text() {
+                    pull_request::status_entry(ui, &head);
+                }
                 if tab.has_repository
                     && let Some(branch) = &tab.branch
                 {
@@ -1010,10 +1013,8 @@ impl Fastdiff {
         egui::CentralPanel::default().show(context, |ui| {
             let markdown_eligible = tab.markdown_eligible();
             let markdown_path = tab.document_location();
+            pull_request::show_header(tab, ui);
             Self::path_row(tab, ui, &mut self.preferences.unified);
-            if let Some(header) = tab.pull_request_header() {
-                ui.label(egui::RichText::new(header).strong());
-            }
             // The notice explains the changes list, so a whole-file view does not show it.
             if !tab.document_mode
                 && let Some(notice) = &tab.notice
@@ -1124,7 +1125,7 @@ impl Fastdiff {
                 Self::search_controls(tab, ui);
                 Self::mode_controls(tab, ui);
             });
-            if tab.has_repository && !tab.is_pull_request() {
+            if tab.has_repository {
                 ui.horizontal_wrapped(|ui| Self::view_controls(tab, ui, false));
             }
         }
@@ -1204,11 +1205,15 @@ impl Fastdiff {
     }
 
     fn view_controls(tab: &mut ReviewTab, ui: &mut egui::Ui, leading_separator: bool) {
-        if !tab.has_repository || tab.is_pull_request() {
+        if !tab.has_repository {
             return;
         }
         if leading_separator {
             ui.separator();
+        }
+        if tab.is_pull_request() {
+            pull_request::toolbar_button(tab, ui);
+            return;
         }
         for (label, view) in [
             ("All", View::All),

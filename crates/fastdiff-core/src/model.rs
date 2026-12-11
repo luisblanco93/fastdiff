@@ -10,6 +10,8 @@ pub enum View {
     Unstaged,
     Staged,
     Unpushed,
+    /// The files of a GitHub pull request; opened with `--pr` or a link, never chosen.
+    PullRequest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
