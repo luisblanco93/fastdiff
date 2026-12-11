@@ -13,6 +13,7 @@ use std::{
     thread,
 };
 
+mod pull_request;
 mod reflog;
 mod reflog_snapshot;
 mod unpushed;

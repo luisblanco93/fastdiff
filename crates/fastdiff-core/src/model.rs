@@ -115,6 +115,33 @@ pub struct CommittedComparison {
     pub status: String,
 }
 
+/// A GitHub pull request to open: `repository` is `owner/repo`, or `None` for remote `origin`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequestSpec {
+    pub repository: Option<String>,
+    pub number: u64,
+}
+
+/// What is known about a pull request; everything except the number may be missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequestInfo {
+    pub number: u64,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub state: Option<String>,
+    /// Target branch name.
+    pub base: Option<String>,
+    /// Source branch name.
+    pub head: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequestStatus {
+    pub files: Vec<FileChange>,
+    pub notice: Option<String>,
+    pub info: PullRequestInfo,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffDocument {
     pub comparisons: Vec<Comparison>,

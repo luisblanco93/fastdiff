@@ -1,4 +1,7 @@
-use fastdiff_core::{CancelToken, FileChange, GitPath, ReflogRequest, Repository, RowKind, View};
+use fastdiff_core::{
+    CancelToken, Error, FileChange, GitPath, PullRequestSpec, ReflogRequest, Repository, RowKind,
+    View,
+};
 use std::{fs, path::Path, process::Command};
 use tempfile::TempDir;
 
@@ -1692,4 +1695,137 @@ fn all_merges_fallback_commits_with_working_changes() {
         .unwrap();
     assert!(shared.unstaged && shared.committed.is_some());
     assert_eq!(base_of(shared), rev(dir.path(), "origin/main"));
+}
+
+fn git_text(root: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// A local clone whose `origin` is a bare repository holding a fork-style `refs/pull/1/head`.
+/// `main` moves on after the pull request branched, so the merge base is the first commit.
+fn pull_request_fixture() -> (TempDir, TempDir) {
+    let bare = tempfile::tempdir().unwrap();
+    git(bare.path(), &["init", "--bare", "-b", "main"]);
+    let dir = repo();
+    let root = dir.path();
+    write(root, "a", "base\n");
+    commit(root);
+    git(
+        root,
+        &["remote", "add", "origin", bare.path().to_str().unwrap()],
+    );
+    git(root, &["push", "origin", "main"]);
+    git(root, &["checkout", "-b", "pr"]);
+    write(root, "a", "pr\n");
+    write(root, "b", "new\n");
+    commit(root);
+    git(root, &["push", "origin", "pr:refs/pull/1/head"]);
+    git(root, &["checkout", "main"]);
+    write(root, "c", "main moved\n");
+    commit(root);
+    git(root, &["push", "origin", "main"]);
+    git(root, &["remote", "set-head", "origin", "main"]);
+    (dir, bare)
+}
+
+#[test]
+fn pull_request_fetches_into_private_refs_and_refreshes() {
+    let (dir, _bare) = pull_request_fixture();
+    let root = dir.path();
+    // A stale remote-tracking branch must stay untouched by the pull request fetch.
+    git(root, &["update-ref", "refs/remotes/origin/main", "main~1"]);
+    let refs_before = git_text(root, &["for-each-ref", "--format=%(refname) %(objectname)"]);
+    let repository = Repository::discover(root).unwrap();
+    let cancel = CancelToken::default();
+    let spec = PullRequestSpec {
+        repository: None,
+        number: 1,
+    };
+    let status = repository.pull_request(&spec, &cancel).unwrap();
+    // origin is not a GitHub URL, so no details are requested and the notice says so.
+    assert!(status.notice.unwrap().contains("default branch"));
+    assert_eq!(status.info.base.as_deref(), Some("main"));
+    let paths: Vec<_> = status
+        .files
+        .iter()
+        .map(|file| (file.path.0.clone(), file.status.clone()))
+        .collect();
+    assert_eq!(
+        paths,
+        [(b"a".to_vec(), "M".into()), (b"b".to_vec(), "A".into())]
+    );
+    let committed = status.files[0].committed.as_ref().unwrap();
+    assert_eq!(committed.base, git_text(root, &["rev-parse", "main~1"]));
+    assert_eq!(committed.head, git_text(root, &["rev-parse", "pr"]));
+    let patch = &repository
+        .diff(&status.files[0], View::Unpushed, &cancel)
+        .unwrap()
+        .comparisons[0]
+        .patch;
+    assert!(patch.contains("-base") && patch.contains("+pr"));
+
+    let refs_after = git_text(root, &["for-each-ref", "--format=%(refname) %(objectname)"]);
+    let added: Vec<_> = refs_after
+        .lines()
+        .filter(|line| !refs_before.contains(line))
+        .map(|line| line.split(' ').next().unwrap())
+        .collect();
+    assert_eq!(
+        added,
+        ["refs/fastdiff/pull/1/base", "refs/fastdiff/pull/1/head"]
+    );
+    assert_eq!(refs_after.lines().count(), refs_before.lines().count() + 2);
+    assert!(!root.join(".git/FETCH_HEAD").exists());
+
+    git(root, &["checkout", "pr"]);
+    write(root, "b", "updated\n");
+    commit(root);
+    git(root, &["push", "origin", "pr:refs/pull/1/head"]);
+    git(root, &["checkout", "main"]);
+    let status = repository.pull_request(&spec, &cancel).unwrap();
+    let b = status
+        .files
+        .iter()
+        .find(|file| file.path.0 == b"b")
+        .unwrap();
+    let patch = &repository
+        .diff(b, View::Unpushed, &cancel)
+        .unwrap()
+        .comparisons[0]
+        .patch;
+    assert!(patch.contains("+updated"));
+}
+
+#[test]
+fn pull_request_failures_are_notices_or_clear_errors() {
+    let (dir, _bare) = pull_request_fixture();
+    let repository = Repository::discover(dir.path()).unwrap();
+    let cancel = CancelToken::default();
+    let missing = PullRequestSpec {
+        repository: None,
+        number: 2,
+    };
+    let status = repository.pull_request(&missing, &cancel).unwrap();
+    assert!(status.files.is_empty());
+    assert!(status.notice.unwrap().contains("#2 unavailable"));
+    assert_eq!(status.info.number, 2);
+
+    let foreign =
+        PullRequestSpec::from_link("https://github.com/someone/else/pull/3/files").unwrap();
+    let Err(Error::PullRequest(message)) = repository.pull_request(&foreign, &cancel) else {
+        panic!("a link to an unknown repository must fail");
+    };
+    assert!(message.contains("someone/else"));
+
+    git(dir.path(), &["remote", "rename", "origin", "elsewhere"]);
+    let Err(Error::PullRequest(message)) = repository.pull_request(&missing, &cancel) else {
+        panic!("--pr without origin must fail");
+    };
+    assert!(message.contains("origin"));
 }

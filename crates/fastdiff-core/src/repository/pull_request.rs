@@ -1,0 +1,511 @@
+//! GitHub pull requests: fetch the head and target commits into `refs/fastdiff/` and compare them.
+use super::{Repository, ReviewMetadata, parse_commit_id};
+use crate::{
+    CancelToken, Error, FileChange, PullRequestInfo, PullRequestSpec, PullRequestStatus, Result,
+    process::{checked, git_command, run},
+};
+use serde::Deserialize;
+use std::process::{Command, Stdio};
+
+const DEFAULT_REMOTE: &str = "origin";
+const SMALL_OUTPUT_LIMIT: usize = 64 * 1024;
+const GH_OUTPUT_LIMIT: usize = 256 * 1024;
+const GH_FIELDS: &str = "number,title,author,state,baseRefName,headRefName";
+const DETAILS_NOTICE: &str = "Pull request details unavailable (the GitHub CLI gh is missing or not signed in). Comparing against the default branch: pull requests that target another branch may show extra changes.";
+
+/// A failure that is shown as a notice instead of an error, so the tab still opens.
+enum Failure {
+    Unavailable(String),
+    Error(Error),
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::OutputLimit => Self::Unavailable(
+                "Pull request unavailable: Git output exceeds the automatic loading limit.".into(),
+            ),
+            error => Self::Error(error),
+        }
+    }
+}
+
+type Step<T> = std::result::Result<T, Failure>;
+
+struct Remote {
+    name: String,
+    /// `owner/repo` when the remote is a GitHub repository.
+    slug: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhPullRequest {
+    number: u64,
+    title: Option<String>,
+    author: Option<GhAuthor>,
+    state: Option<String>,
+    base_ref_name: String,
+    head_ref_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GhAuthor {
+    login: Option<String>,
+}
+
+impl PullRequestSpec {
+    /// Checks a spec that crossed a process boundary.
+    pub fn validate(&self) -> Result<()> {
+        let valid_repository = self.repository.as_deref().is_none_or(|repository| {
+            repository
+                .split_once('/')
+                .is_some_and(|(owner, repo)| is_github_name(owner) && is_github_name(repo))
+        });
+        if self.number == 0 || !valid_repository {
+            return Err(Error::InvalidData("invalid pull request".into()));
+        }
+        Ok(())
+    }
+
+    /// Accepts `https://github.com/<owner>/<repo>/pull/<n>` with an optional `/files`,
+    /// `/commits` or `/checks` tab, trailing slash, query, and fragment.
+    pub fn from_link(link: &str) -> Result<Self> {
+        let invalid = || {
+            Error::PullRequest(format!(
+                "Not a GitHub pull request link: {link}. Expected https://github.com/<owner>/<repo>/pull/<number>."
+            ))
+        };
+        let link = link.trim();
+        let (scheme, rest) = link.split_once("://").ok_or_else(invalid)?;
+        if !scheme.eq_ignore_ascii_case("https") {
+            return Err(invalid());
+        }
+        let rest = rest.split(['#', '?']).next().unwrap_or_default();
+        let mut segments = rest.split('/');
+        let host = segments.next().unwrap_or_default();
+        if !host.eq_ignore_ascii_case("github.com") {
+            return Err(invalid());
+        }
+        let (owner, repo, kind, number) = (
+            segments.next(),
+            segments.next(),
+            segments.next(),
+            segments.next(),
+        );
+        let (Some(owner), Some(repo), Some("pull"), Some(number)) = (owner, repo, kind, number)
+        else {
+            return Err(invalid());
+        };
+        let tab_ok = match segments.next() {
+            None | Some("" | "files" | "commits" | "checks") => true,
+            Some(_) => false,
+        };
+        let trailing_ok = segments.all(str::is_empty);
+        let number = number
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| number.parse::<u64>().ok())
+            .flatten()
+            .filter(|number| *number > 0);
+        match number {
+            Some(number)
+                if tab_ok && trailing_ok && is_github_name(owner) && is_github_name(repo) =>
+            {
+                Ok(Self {
+                    repository: Some(format!("{owner}/{repo}")),
+                    number,
+                })
+            }
+            _ => Err(invalid()),
+        }
+    }
+}
+
+impl Repository {
+    /// Fetches the pull request into `refs/fastdiff/pull/<n>/` and lists its changed files.
+    /// Network, authentication, and missing-PR failures are notices; the tab still opens.
+    pub fn pull_request(
+        &self,
+        spec: &PullRequestSpec,
+        cancel: &CancelToken,
+    ) -> Result<PullRequestStatus> {
+        cancel.check()?;
+        spec.validate()?;
+        let remote = self.pull_request_remote(spec, cancel)?;
+        let mut info = PullRequestInfo {
+            number: spec.number,
+            title: None,
+            author: None,
+            state: None,
+            base: None,
+            head: None,
+        };
+        let details = match &remote.slug {
+            Some(slug) => self.gh_details(slug, spec.number, cancel)?,
+            None => None,
+        };
+        let mut notice = None;
+        match details {
+            Some(details) => {
+                info.title = details.title;
+                info.author = details.author.and_then(|author| author.login);
+                info.state = details.state.map(|state| state.to_ascii_lowercase());
+                info.base = Some(details.base_ref_name);
+                info.head = details.head_ref_name;
+            }
+            None => notice = Some(DETAILS_NOTICE.to_owned()),
+        }
+        match self.compare_pull_request(&remote, spec.number, &mut info, cancel) {
+            Ok(files) => Ok(PullRequestStatus {
+                files,
+                notice,
+                info,
+            }),
+            Err(Failure::Unavailable(message)) => Ok(PullRequestStatus {
+                files: Vec::new(),
+                notice: Some(message),
+                info,
+            }),
+            Err(Failure::Error(error)) => Err(error),
+        }
+    }
+
+    fn compare_pull_request(
+        &self,
+        remote: &Remote,
+        number: u64,
+        info: &mut PullRequestInfo,
+        cancel: &CancelToken,
+    ) -> Step<Vec<FileChange>> {
+        let base = match info.base.clone() {
+            Some(base) => base,
+            None => {
+                let base = self.default_branch(&remote.name, cancel)?;
+                info.base = Some(base.clone());
+                base
+            }
+        };
+        self.validate_branch_name(&base, cancel)?;
+        let head_ref = format!("refs/fastdiff/pull/{number}/head");
+        let base_ref = format!("refs/fastdiff/pull/{number}/base");
+        let mut command = git_command(&self.root);
+        // An empty refmap stops Git from also updating remote-tracking branches, and the
+        // overrides keep the fetch from running background maintenance in the repository.
+        command
+            .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
+            .args([
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-recurse-submodules",
+                "--refmap=",
+            ])
+            .arg(&remote.name)
+            .arg(format!("+refs/pull/{number}/head:{head_ref}"))
+            .arg(format!("+refs/heads/{base}:{base_ref}"));
+        let output = run(command, SMALL_OUTPUT_LIMIT, cancel)?;
+        if !output.status.success() {
+            return Err(Failure::Unavailable(format!(
+                "Pull request #{number} unavailable: fetching from {} failed: {}",
+                remote.name,
+                summarize(&output.stderr)
+            )));
+        }
+        let (Some(head), Some(base_id)) = (
+            self.commit_id(&head_ref, cancel)?,
+            self.commit_id(&base_ref, cancel)?,
+        ) else {
+            return Err(Failure::Unavailable(format!(
+                "Pull request #{number} unavailable: the fetch did not produce both commits."
+            )));
+        };
+        let mut command = git_command(&self.root);
+        command.args(["merge-base", &base_id, &head]);
+        let output = run(command, SMALL_OUTPUT_LIMIT, cancel)?;
+        if output.status.code() == Some(1) {
+            return Err(Failure::Unavailable(format!(
+                "Pull request #{number} unavailable: it shares no history with {base}."
+            )));
+        }
+        let merge_base = parse_commit_id(&checked(output)?)?;
+        let mut metadata = ReviewMetadata::default();
+        let files = self.committed_changes(&merge_base, &head, &mut metadata, cancel)?;
+        self.remember_filter_overrides(&metadata);
+        Ok(files)
+    }
+
+    /// Reads configured remotes only; no network access.
+    fn pull_request_remote(&self, spec: &PullRequestSpec, cancel: &CancelToken) -> Result<Remote> {
+        let remotes = self.remote_urls(cancel)?;
+        let Some(repository) = &spec.repository else {
+            let (name, url) = remotes
+                .iter()
+                .find(|(name, _)| name == DEFAULT_REMOTE)
+                .ok_or_else(|| {
+                    Error::PullRequest(format!(
+                        "This repository has no remote named {DEFAULT_REMOTE}. Open the pull request link instead."
+                    ))
+                })?;
+            return Ok(Remote {
+                name: name.clone(),
+                slug: github_slug(url).map(|(owner, repo)| format!("{owner}/{repo}")),
+            });
+        };
+        let (owner, repo) = repository.split_once('/').unwrap_or_default();
+        let matches = |url: &str| {
+            github_slug(url).is_some_and(|(found_owner, found_repo)| {
+                found_owner.eq_ignore_ascii_case(owner) && found_repo.eq_ignore_ascii_case(repo)
+            })
+        };
+        let found = remotes
+            .iter()
+            .filter(|(_, url)| matches(url))
+            .min_by_key(|(name, _)| name != DEFAULT_REMOTE);
+        let (name, _) = found.ok_or_else(|| {
+            Error::PullRequest(format!(
+                "This repository has no remote for {owner}/{repo}. Open the pull request from a clone of {owner}/{repo}, or add it with git remote add."
+            ))
+        })?;
+        Ok(Remote {
+            name: name.clone(),
+            slug: Some(format!("{owner}/{repo}")),
+        })
+    }
+
+    /// `git remote -v` applies `url.<base>.insteadOf` rewrites, unlike the raw config.
+    fn remote_urls(&self, cancel: &CancelToken) -> Result<Vec<(String, String)>> {
+        let mut command = git_command(&self.root);
+        command.args(["remote", "-v"]);
+        let bytes = checked(run(command, SMALL_OUTPUT_LIMIT, cancel)?)?;
+        let text = String::from_utf8_lossy(&bytes);
+        Ok(text
+            .lines()
+            .filter_map(|line| {
+                let (name, rest) = line.split_once('\t')?;
+                let url = rest.strip_suffix(" (fetch)")?;
+                (!name.starts_with('-')).then(|| (name.to_owned(), url.to_owned()))
+            })
+            .collect())
+    }
+
+    /// Details are optional: a missing or unauthenticated `gh` never fails the open.
+    fn gh_details(
+        &self,
+        slug: &str,
+        number: u64,
+        cancel: &CancelToken,
+    ) -> Result<Option<GhPullRequest>> {
+        let mut command = Command::new("gh");
+        command
+            .current_dir(&self.root)
+            .args(["pr", "view"])
+            .arg(number.to_string())
+            .args(["--repo", &format!("github.com/{slug}"), "--json", GH_FIELDS])
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GH_NO_UPDATE_NOTIFIER", "1")
+            .stdin(Stdio::null());
+        let output = match run(command, GH_OUTPUT_LIMIT, cancel) {
+            Err(Error::GitUnavailable(_) | Error::OutputLimit) => return Ok(None),
+            result => result?,
+        };
+        if !output.status.success() {
+            return Ok(None);
+        }
+        Ok(parse_gh_details(&output.stdout, number))
+    }
+
+    /// The remote's default branch, from the local `refs/remotes/<remote>/HEAD` when set.
+    fn default_branch(&self, remote: &str, cancel: &CancelToken) -> Step<String> {
+        let mut command = git_command(&self.root);
+        command.args(["symbolic-ref", "--quiet"]);
+        command.arg(format!("refs/remotes/{remote}/HEAD"));
+        let output = run(command, SMALL_OUTPUT_LIMIT, cancel)?;
+        if output.status.success() {
+            let target = String::from_utf8_lossy(&output.stdout);
+            let prefix = format!("refs/remotes/{remote}/");
+            if let Some(branch) = target.trim().strip_prefix(&prefix) {
+                return Ok(branch.to_owned());
+            }
+        }
+        let mut command = git_command(&self.root);
+        command.args(["ls-remote", "--symref", remote, "HEAD"]);
+        let output = run(command, SMALL_OUTPUT_LIMIT, cancel)?;
+        if !output.status.success() {
+            return Err(Failure::Unavailable(format!(
+                "Pull request unavailable: could not read the default branch of {remote}: {}",
+                summarize(&output.stderr)
+            )));
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        text.lines()
+            .find_map(|line| {
+                line.strip_prefix("ref: refs/heads/")
+                    .and_then(|rest| rest.strip_suffix("\tHEAD"))
+            })
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                Failure::Unavailable(format!(
+                    "Pull request unavailable: could not determine the default branch of {remote}."
+                ))
+            })
+    }
+
+    /// The name goes into a refspec, so reject anything Git would not accept as a branch.
+    fn validate_branch_name(&self, branch: &str, cancel: &CancelToken) -> Step<()> {
+        let mut command = git_command(&self.root);
+        command.args(["check-ref-format"]);
+        command.arg(format!("refs/heads/{branch}"));
+        if run(command, SMALL_OUTPUT_LIMIT, cancel)?.status.success() {
+            Ok(())
+        } else {
+            Err(Failure::Unavailable(format!(
+                "Pull request unavailable: {branch:?} is not a valid branch name."
+            )))
+        }
+    }
+}
+
+fn parse_gh_details(json: &[u8], number: u64) -> Option<GhPullRequest> {
+    serde_json::from_slice::<GhPullRequest>(json)
+        .ok()
+        .filter(|details| details.number == number)
+}
+
+/// One line of Git's error output, bounded for display in a notice.
+fn summarize(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("no details from Git");
+    line.chars().take(300).collect()
+}
+
+/// GitHub owner and repository names: ASCII letters, digits, `.`, `_`, and `-`.
+fn is_github_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+/// The `owner/repo` of a GitHub remote URL (HTTPS, `git@github.com:`, or `ssh://`).
+fn github_slug(url: &str) -> Option<(String, String)> {
+    let (authority, path) = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            if !["https", "http", "ssh", "git"]
+                .iter()
+                .any(|allowed| scheme.eq_ignore_ascii_case(allowed))
+            {
+                return None;
+            }
+            let (authority, path) = rest.split_once('/')?;
+            // Drop an explicit port; scp-style URLs use ':' as the path separator instead.
+            (authority.split(':').next()?, path)
+        }
+        None => url.split_once(':')?,
+    };
+    let host = authority.rsplit('@').next()?;
+    if !host.eq_ignore_ascii_case("github.com") {
+        return None;
+    }
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let (owner, repo) = path.split_once('/')?;
+    (is_github_name(owner) && is_github_name(repo)).then(|| (owner.to_owned(), repo.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_remotes_and_gh_details_are_parsed_strictly() {
+        let spec = |repository: &str, number| PullRequestSpec {
+            repository: Some(repository.into()),
+            number,
+        };
+        for link in [
+            "https://github.com/octo/Hello-World.rs/pull/12",
+            "https://github.com/octo/Hello-World.rs/pull/12/",
+            "https://github.com/octo/Hello-World.rs/pull/12/files",
+            "https://github.com/octo/Hello-World.rs/pull/12/commits?x=1#diff-abc",
+            "https://GitHub.com/octo/Hello-World.rs/pull/12/checks",
+            " https://github.com/octo/Hello-World.rs/pull/12#issuecomment-1 ",
+        ] {
+            assert_eq!(
+                PullRequestSpec::from_link(link).unwrap(),
+                spec("octo/Hello-World.rs", 12),
+                "{link}"
+            );
+        }
+        for link in [
+            "http://github.com/octo/repo/pull/1",
+            "https://gitlab.com/octo/repo/pull/1",
+            "https://github.com.evil.example/octo/repo/pull/1",
+            "https://user@github.com/octo/repo/pull/1",
+            "https://github.com/octo/repo/pull/0",
+            "https://github.com/octo/repo/pull/+1",
+            "https://github.com/octo/repo/pull/abc",
+            "https://github.com/octo/repo/pull/99999999999999999999999",
+            "https://github.com/octo/repo/issues/1",
+            "https://github.com/octo/repo/pull/1/unknown",
+            "https://github.com/octo/repo/pull/1/files/extra",
+            "https://github.com/octo/re po/pull/1",
+            "https://github.com/octo/../pull/1",
+            "https://github.com/octo/repo",
+            "octo/repo#1",
+        ] {
+            assert!(
+                matches!(PullRequestSpec::from_link(link), Err(Error::PullRequest(_))),
+                "{link}"
+            );
+        }
+
+        let slug = |url| github_slug(url).map(|(owner, repo)| format!("{owner}/{repo}"));
+        for url in [
+            "https://github.com/Octo/Repo",
+            "https://github.com/Octo/Repo.git",
+            "https://github.com/Octo/Repo/",
+            "https://token@github.com/Octo/Repo.git",
+            "git@github.com:Octo/Repo.git",
+            "ssh://git@github.com/Octo/Repo.git",
+            "ssh://git@github.com:22/Octo/Repo",
+        ] {
+            assert_eq!(slug(url).as_deref(), Some("Octo/Repo"), "{url}");
+        }
+        for url in [
+            "https://gitlab.com/Octo/Repo.git",
+            "git@gitlab.com:Octo/Repo.git",
+            "/srv/git/Octo/Repo.git",
+            "https://github.com/Octo",
+            "https://github.com/Octo/Repo/extra",
+            "file:///github.com/Octo/Repo",
+        ] {
+            assert_eq!(slug(url), None, "{url}");
+        }
+
+        let json = br#"{"number":7,"title":"Fix it","author":{"login":"octo","is_bot":false},
+            "state":"OPEN","baseRefName":"main","headRefName":"fix","url":"https://example.test"}"#;
+        let details = parse_gh_details(json, 7).unwrap();
+        assert_eq!(details.title.as_deref(), Some("Fix it"));
+        assert_eq!(
+            details.author.and_then(|author| author.login).as_deref(),
+            Some("octo")
+        );
+        assert_eq!(details.state.as_deref(), Some("OPEN"));
+        assert_eq!(
+            (
+                details.base_ref_name.as_str(),
+                details.head_ref_name.as_deref()
+            ),
+            ("main", Some("fix"))
+        );
+        assert!(parse_gh_details(json, 8).is_none());
+        assert!(parse_gh_details(b"not json", 7).is_none());
+        assert!(parse_gh_details(br#"{"number":7}"#, 7).is_none());
+    }
+}
