@@ -91,6 +91,7 @@ fn request() -> OpenRequest {
         }),
         theme: false,
         color_theme: None,
+        pull_request: None,
     }
 }
 

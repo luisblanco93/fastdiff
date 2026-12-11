@@ -1,5 +1,5 @@
 use fastdiff_cli::{Command, OpenRequest, PROTOCOL_VERSION, parse, read_frame, write_frame};
-use fastdiff_core::View;
+use fastdiff_core::{PullRequestSpec, View};
 use std::{ffi::OsString, io::Cursor};
 
 #[test]
@@ -50,6 +50,7 @@ fn bounded_frames_roundtrip_and_reject_truncation() {
         wsl: None,
         theme: false,
         color_theme: None,
+        pull_request: None,
     };
     let mut bytes = Vec::new();
     write_frame(&mut bytes, &request).unwrap();
@@ -59,7 +60,7 @@ fn bounded_frames_roundtrip_and_reject_truncation() {
     assert_eq!(restored.repository, "/repo");
     assert!(read_frame::<_, OpenRequest>(&mut Cursor::new(&bytes[..bytes.len() - 1])).is_err());
     assert!(read_frame::<_, OpenRequest>(&mut Cursor::new(u32::MAX.to_le_bytes())).is_err());
-    assert_eq!(PROTOCOL_VERSION, 5);
+    assert_eq!(PROTOCOL_VERSION, 6);
 }
 
 #[test]
@@ -225,4 +226,57 @@ fn color_theme_flag_takes_a_known_name_and_is_sent_only_when_set() {
     for args in [vec!["--color-theme"], vec!["--color-theme", "solarized"]] {
         assert!(parse(args.into_iter().map(OsString::from)).is_err());
     }
+}
+
+#[test]
+fn pull_request_is_opened_by_number_or_link_and_rejects_conflicting_options() {
+    let open = |args: &[&str]| match parse(args.iter().map(OsString::from)).unwrap() {
+        Command::Open { request, .. } => request,
+        _ => panic!("expected launch"),
+    };
+    let spec = |repository: Option<&str>, number| {
+        Some(PullRequestSpec {
+            repository: repository.map(Into::into),
+            number,
+        })
+    };
+    let request = open(&["--pr", "7"]);
+    assert_eq!(request.pull_request, spec(None, 7));
+    assert_eq!(request.repository, ".");
+    let request = open(&["../clone", "--pr", "7"]);
+    assert_eq!(request.repository, "../clone");
+    let request = open(&["https://github.com/octo/repo/pull/12/files#diff-1"]);
+    assert_eq!(request.pull_request, spec(Some("octo/repo"), 12));
+    assert_eq!(request.repository, ".");
+    let json = serde_json::to_value(&request).unwrap();
+    assert_eq!(json["pull_request"]["number"], 12);
+    assert!(
+        serde_json::to_value(open(&[]))
+            .unwrap()
+            .get("pull_request")
+            .is_none()
+    );
+    let restored: OpenRequest = serde_json::from_value(json).unwrap();
+    assert_eq!(restored.pull_request, spec(Some("octo/repo"), 12));
+
+    for args in [
+        vec!["--pr"],
+        vec!["--pr", "0"],
+        vec!["--pr", "+1"],
+        vec!["--pr", "x"],
+        vec!["--pr", "1", "--pr", "2"],
+        vec!["--pr", "1", "https://github.com/octo/repo/pull/2"],
+        vec!["--pr", "1", "--file", "a.rs"],
+        vec!["--pr", "1", "--view", "all"],
+        vec!["--pr", "1", "--document"],
+        vec!["http://github.com/octo/repo/pull/1"],
+        vec!["https://github.com/octo/repo/issues/1"],
+        vec!["https://example.com/octo/repo/pull/1"],
+    ] {
+        assert!(parse(args.iter().map(OsString::from)).is_err(), "{args:?}");
+    }
+    let mut forged = serde_json::to_value(open(&["--pr", "7"])).unwrap();
+    forged["file"] = serde_json::json!([97, 46, 114, 115]);
+    let forged: OpenRequest = serde_json::from_value(forged).unwrap();
+    assert!(forged.validate().is_err());
 }

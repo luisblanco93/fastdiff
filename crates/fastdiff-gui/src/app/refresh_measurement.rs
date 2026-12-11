@@ -97,6 +97,7 @@ fn lit1_refresh_measurement() {
                     wsl: None,
                     theme: false,
                     color_theme: None,
+                    pull_request: None,
                 },
                 &context,
             );
@@ -160,6 +161,7 @@ fn lit1_refresh_measurement() {
             wsl: None,
             theme: false,
             color_theme: None,
+            pull_request: None,
         },
         &context,
     );

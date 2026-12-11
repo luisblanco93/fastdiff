@@ -1,9 +1,9 @@
 use crate::{COLOR_THEMES, Error, Result};
-use fastdiff_core::{GitPath, View};
+use fastdiff_core::{GitPath, PullRequestSpec, View};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 
-pub const HELP: &str = "fastdiff [repository|file] [--file path] [--view all|unstaged|staged|unpushed] [--theme] [--color-theme name]\n\nOpens full text files or current Git changes in a desktop window and returns after acceptance.\nThe default repository is the current directory.\nUse --theme to enable Material icons for all tabs in the window until it closes.\nUse --color-theme to set the window's color theme until it closes without saving it: fastdiff, dark-modern, one-dark-pro, dracula, catppuccin-mocha, or github-light.\nUse --native in WSL to open a Linux window.\nSet FASTDIFF_WINDOWS_EXE to the Windows fastdiff-gui.exe for WSL.\n";
+pub const HELP: &str = "fastdiff [repository|file] [--file path] [--view all|unstaged|staged|unpushed] [--theme] [--color-theme name]\nfastdiff [repository] (--pr number | https://github.com/owner/repo/pull/number)\n\nOpens full text files or current Git changes in a desktop window and returns after acceptance.\nThe default repository is the current directory.\nUse --pr or a GitHub pull request link to review a pull request: its commits are fetched from the matching Git remote (origin for --pr), without changing your branches or working tree. Install and sign in to the GitHub CLI (gh) to show the title, author, state, and target branch.\nUse --theme to enable Material icons for all tabs in the window until it closes.\nUse --color-theme to set the window's color theme until it closes without saving it: fastdiff, dark-modern, one-dark-pro, dracula, catppuccin-mocha, or github-light.\nUse --native in WSL to open a Linux window.\nSet FASTDIFF_WINDOWS_EXE to the Windows fastdiff-gui.exe for WSL.\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,6 +24,8 @@ pub struct OpenRequest {
     pub theme: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<PullRequestSpec>,
 }
 
 impl OpenRequest {
@@ -37,6 +39,19 @@ impl OpenRequest {
             return Err(Error::InvalidArgument(
                 "--file requires a repository target".into(),
             ));
+        }
+        if let Some(pull_request) = &self.pull_request {
+            pull_request
+                .validate()
+                .map_err(|error| Error::InvalidArgument(error.to_string()))?;
+            if self.target != OpenTarget::Repository
+                || self.file.is_some()
+                || self.view != View::All
+            {
+                return Err(Error::InvalidArgument(
+                    "A pull request cannot be combined with --file, --view, or a document".into(),
+                ));
+            }
         }
         if let Some(file) = &self.file
             && (file.0.contains(&0) || file.0.is_empty())
@@ -119,6 +134,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
     let mut color_theme = None;
     let mut helper = false;
     let mut document = false;
+    let mut view_given = false;
+    let mut pull_request = None;
     let mut positional_only = false;
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -145,7 +162,28 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
                 let value = args.next().ok_or_else(|| missing("--file"))?;
                 file = Some(GitPath::from_path(std::path::Path::new(&value)));
             }
+            Some("--pr") if !positional_only => {
+                let value = args.next().ok_or_else(|| missing("--pr"))?;
+                let number = value
+                    .to_str()
+                    .filter(|number| number.bytes().all(|byte| byte.is_ascii_digit()))
+                    .and_then(|number| number.parse::<u64>().ok())
+                    .filter(|number| *number > 0)
+                    .ok_or_else(|| {
+                        Error::InvalidArgument(
+                            "--pr requires a positive pull request number".into(),
+                        )
+                    })?;
+                set_pull_request(
+                    &mut pull_request,
+                    PullRequestSpec {
+                        repository: None,
+                        number,
+                    },
+                )?;
+            }
             Some("--view") if !positional_only => {
+                view_given = true;
                 let value = args.next().ok_or_else(|| missing("--view"))?;
                 view = match value.to_str() {
                     Some("all") => View::All,
@@ -165,6 +203,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
                     arg.to_string_lossy()
                 )));
             }
+            Some(link) if !positional_only && is_link(link) => {
+                let spec = PullRequestSpec::from_link(link)
+                    .map_err(|error| Error::InvalidArgument(error.to_string()))?;
+                set_pull_request(&mut pull_request, spec)?;
+            }
             _ => {
                 let value = arg.into_string().map_err(|_| {
                     Error::InvalidArgument("Repository paths must be valid Unicode".into())
@@ -177,12 +220,18 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             }
         }
     }
+    if pull_request.is_some() && (document || view_given || file.is_some()) {
+        return Err(Error::InvalidArgument(
+            "A pull request cannot be combined with --file, --view, or --document".into(),
+        ));
+    }
     let repository = repository.unwrap_or_else(|| ".".into());
-    let target = if document || std::path::Path::new(&repository).is_file() {
-        OpenTarget::Document
-    } else {
-        OpenTarget::Repository
-    };
+    let target =
+        if document || (pull_request.is_none() && std::path::Path::new(&repository).is_file()) {
+            OpenTarget::Document
+        } else {
+            OpenTarget::Repository
+        };
     let request = OpenRequest {
         target,
         repository: repository.clone(),
@@ -191,6 +240,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
         wsl: None,
         theme,
         color_theme,
+        pull_request,
     };
     request.validate()?;
     if helper {
@@ -202,4 +252,21 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
 
 fn missing(option: &str) -> Error {
     Error::InvalidArgument(format!("{option} requires a value"))
+}
+
+fn is_link(value: &str) -> bool {
+    ["https://", "http://"].iter().any(|scheme| {
+        value
+            .get(..scheme.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
+    })
+}
+
+fn set_pull_request(slot: &mut Option<PullRequestSpec>, spec: PullRequestSpec) -> Result<()> {
+    if slot.replace(spec).is_some() {
+        return Err(Error::InvalidArgument(
+            "Only one pull request may be supplied".into(),
+        ));
+    }
+    Ok(())
 }

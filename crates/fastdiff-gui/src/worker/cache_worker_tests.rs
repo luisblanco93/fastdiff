@@ -54,6 +54,7 @@ fn backend(root: &std::path::Path) -> Backend {
             wsl: None,
             theme: false,
             color_theme: None,
+            pull_request: None,
         },
         &CancelToken::default(),
     )

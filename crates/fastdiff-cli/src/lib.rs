@@ -27,7 +27,7 @@ pub const COLOR_THEMES: [&str; 6] = [
     "github-light",
 ];
 
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 pub const READY_MESSAGE: &str = "FASTDIFF_ACCEPTED";
 
 #[derive(Debug, thiserror::Error)]

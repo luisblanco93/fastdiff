@@ -1,7 +1,7 @@
 use crate::{Error, OpenTarget, PROTOCOL_VERSION, Result, read_frame, write_frame};
 use fastdiff_core::{
-    CancelToken, DiffDocument, FileChange, GitPath, ReflogList, ReflogRequest, Repository,
-    TextDocument, View,
+    CancelToken, DiffDocument, FileChange, GitPath, PullRequestSpec, PullRequestStatus, ReflogList,
+    ReflogRequest, Repository, TextDocument, View,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -27,6 +27,7 @@ pub struct RequestEnvelope {
 pub enum HelperRequest {
     Hello,
     Status { view: View },
+    PullRequest { spec: PullRequestSpec },
     CurrentBranch,
     Reflog { request: ReflogRequest },
     ReflogSnapshot,
@@ -64,6 +65,9 @@ pub enum HelperResponse {
     Status {
         files: Vec<FileChange>,
         notice: Option<String>,
+    },
+    PullRequest {
+        status: PullRequestStatus,
     },
     Document {
         document: TextDocument,
@@ -369,6 +373,9 @@ fn execute(
         HelperRequest::Status { view } => repository
             .status_with_notice(view, token)
             .map(|(files, notice)| HelperResponse::Status { files, notice }),
+        HelperRequest::PullRequest { spec } => repository
+            .pull_request(&spec, token)
+            .map(|status| HelperResponse::PullRequest { status }),
         HelperRequest::Diff { change, view } => repository
             .diff(&change, view, token)
             .map(|document| HelperResponse::Diff { document }),

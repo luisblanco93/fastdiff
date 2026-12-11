@@ -3,8 +3,8 @@ use crate::{
     RequestEnvelope, ResponseEnvelope, Result, WslTarget, read_frame, write_frame,
 };
 use fastdiff_core::{
-    CancelToken, DiffDocument, FileChange, GitPath, ReflogList, ReflogRequest, Repository,
-    TextDocument, View,
+    CancelToken, DiffDocument, FileChange, GitPath, PullRequestSpec, PullRequestStatus, ReflogList,
+    ReflogRequest, Repository, TextDocument, View,
 };
 use std::{
     io::Write,
@@ -18,6 +18,9 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+/// A pull request fetch crosses the network, so it may take longer than local Git work.
+const PULL_REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Git and filesystem operations always execute on the repository's operating system.
 pub enum Backend {
@@ -203,6 +206,28 @@ impl Backend {
             Self::Document {
                 repository: None, ..
             } => Ok((Vec::new(), None)),
+        }
+    }
+    /// Fetches the pull request and lists its changed files; this is the only network access.
+    pub fn pull_request(
+        &self,
+        spec: &PullRequestSpec,
+        cancel: &CancelToken,
+    ) -> Result<PullRequestStatus> {
+        match self {
+            Self::Local { repository, .. }
+            | Self::Document {
+                repository: Some(repository),
+                ..
+            } => repository
+                .pull_request(spec, cancel)
+                .map_err(|error| Error::Backend(error.to_string())),
+            Self::Wsl(client) => client.pull_request(spec, cancel),
+            Self::Document {
+                repository: None, ..
+            } => Err(Error::Backend(
+                "Document is outside a Git repository".into(),
+            )),
         }
     }
     pub fn diff(
@@ -425,6 +450,24 @@ impl HelperClient {
         match self.request(HelperRequest::Status { view }, cancel)? {
             HelperResponse::Status { files, notice } => Ok((files, notice)),
             response => Err(self.unexpected(response)),
+        }
+    }
+    pub fn pull_request(
+        &self,
+        spec: &PullRequestSpec,
+        cancel: &CancelToken,
+    ) -> Result<PullRequestStatus> {
+        let request = HelperRequest::PullRequest { spec: spec.clone() };
+        let mut process = self.inner.lock().map_err(|poisoned| {
+            poisoned.into_inner().terminate();
+            Error::Protocol("Helper client lock poisoned".into())
+        })?;
+        match process.request_with_timeout(request, cancel, PULL_REQUEST_TIMEOUT)? {
+            HelperResponse::PullRequest { status } => Ok(status),
+            response => {
+                drop(process);
+                Err(self.unexpected(response))
+            }
         }
     }
     pub fn diff(

@@ -38,6 +38,7 @@ impl ReviewTab {
             wsl: self.request.wsl.clone(),
             theme: false,
             color_theme: None,
+            pull_request: None,
         };
         request.validate().ok().map(|()| request)
     }

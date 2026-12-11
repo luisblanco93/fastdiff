@@ -49,6 +49,7 @@ pub(super) fn fixture() -> ReviewTab {
         wsl: None,
         theme: false,
         color_theme: None,
+        pull_request: None,
     };
     let files = Arc::new(vec![FileChange {
         path: path.clone(),

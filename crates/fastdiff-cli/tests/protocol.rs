@@ -2,7 +2,7 @@ use fastdiff_cli::{
     HelperClient, HelperRequest, HelperResponse, PROTOCOL_VERSION, RequestEnvelope,
     ResponseEnvelope, read_frame, write_frame,
 };
-use fastdiff_core::{CancelToken, View};
+use fastdiff_core::{CancelToken, PullRequestSpec, View};
 use std::{
     fs,
     io::Write,
@@ -506,6 +506,7 @@ fn native_backend_handles_discovery_changes_and_invalid_repositories() {
         wsl: None,
         theme: false,
         color_theme: None,
+        pull_request: None,
     };
     let backend = fastdiff_cli::Backend::discover(&request).unwrap();
     assert_eq!(
@@ -726,6 +727,7 @@ fn document_backend_opens_standalone_and_ignored_files() {
         wsl: None,
         theme: false,
         color_theme: None,
+        pull_request: None,
     };
     let backend = Backend::discover(&request).unwrap();
     assert!(!backend.has_repository());
@@ -864,6 +866,7 @@ fn native_document_backend_does_not_require_git() {
         wsl: None,
         theme: false,
         color_theme: None,
+        pull_request: None,
     };
     let backend = fastdiff_cli::Backend::discover(&request).unwrap();
     assert!(!backend.has_repository());
@@ -1072,5 +1075,54 @@ fn reflog_paging_protocol_serializes_full_boundary_and_rejects_extra_request_fie
         serde_json::from_str::<HelperRequest>(r#"{"type":"reflog_snapshot"}"#).unwrap(),
         HelperRequest::ReflogSnapshot
     ));
-    assert_eq!(PROTOCOL_VERSION, 5);
+    assert_eq!(PROTOCOL_VERSION, 6);
+}
+
+#[test]
+fn pull_request_round_trips_through_the_helper_and_rejects_invalid_specs() {
+    let bare = tempfile::tempdir().unwrap();
+    git(bare.path(), &["init", "-q", "--bare", "-b", "main"]);
+    let directory = repository();
+    let root = directory.path();
+    git(root, &["checkout", "-q", "-b", "main"]);
+    git(root, &["config", "user.name", "Diff test"]);
+    git(root, &["config", "user.email", "diff@example.invalid"]);
+    fs::write(root.join("untracked.rs"), "base\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "base"]);
+    git(
+        root,
+        &["remote", "add", "origin", bare.path().to_str().unwrap()],
+    );
+    git(root, &["push", "-q", "origin", "main"]);
+    git(root, &["remote", "set-head", "origin", "main"]);
+    fs::write(root.join("untracked.rs"), "pull request\n").unwrap();
+    git(root, &["commit", "-qam", "change"]);
+    git(root, &["push", "-q", "origin", "HEAD:refs/pull/1/head"]);
+    git(root, &["reset", "-q", "--hard", "HEAD~1"]);
+
+    let mut child = helper(root);
+    let spec = PullRequestSpec {
+        repository: None,
+        number: 1,
+    };
+    send(&mut child, 1, HelperRequest::PullRequest { spec });
+    let HelperResponse::PullRequest { status } = response(&mut child).response else {
+        panic!("expected pull request")
+    };
+    assert_eq!(status.info.number, 1);
+    assert_eq!(status.info.base.as_deref(), Some("main"));
+    assert_eq!(status.files.len(), 1);
+    assert!(status.files[0].committed.is_some());
+    let spec = PullRequestSpec {
+        repository: Some("not a repo".into()),
+        number: 1,
+    };
+    send(&mut child, 2, HelperRequest::PullRequest { spec });
+    assert!(matches!(
+        response(&mut child).response,
+        HelperResponse::Error { .. }
+    ));
+    send(&mut child, 3, HelperRequest::Shutdown);
+    assert!(wait_for_exit(&mut child).success());
 }

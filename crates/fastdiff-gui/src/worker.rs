@@ -1488,6 +1488,7 @@ mod tests {
                 wsl: None,
                 theme: false,
                 color_theme: None,
+                pull_request: None,
             },
             egui::Context::default(),
         );
@@ -1627,6 +1628,7 @@ mod tests {
             wsl: None,
             theme: false,
             color_theme: None,
+            pull_request: None,
         };
         let worker = Worker::spawn(request, egui::Context::default());
         // A request made before repository discovery completes must survive startup.
@@ -1695,6 +1697,7 @@ mod tests {
                 wsl: None,
                 theme: false,
                 color_theme: None,
+                pull_request: None,
             },
             egui::Context::default(),
         );
@@ -1777,6 +1780,7 @@ mod tests {
                 wsl: None,
                 theme: false,
                 color_theme: None,
+                pull_request: None,
             },
             egui::Context::default(),
         );
@@ -1957,6 +1961,7 @@ mod tests {
                 wsl: None,
                 theme: false,
                 color_theme: None,
+                pull_request: None,
             },
             egui::Context::default(),
         );
