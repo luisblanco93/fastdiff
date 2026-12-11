@@ -4,6 +4,10 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 
 ## [Unreleased]
 
+### Added
+
+- Review a GitHub pull request with `dff https://github.com/<owner>/<repo>/pull/<number>` or `dff --pr <number>`. The pull request's changed files open in a tab with the same diff view as Unpushed. The commits are fetched with Git into private `refs/fastdiff/` refs, so your branches and working tree are untouched. With the GitHub CLI (`gh`) installed and signed in, the tab shows the title, author, state, and target branch. Press F5 to fetch again.
+
 ## [1.4.2] - 2026-12-09
 
 ### Added
