@@ -73,7 +73,7 @@ fastdiff fetches with Git when the tab opens and when you press F5; nothing refr
 git for-each-ref --format='delete %(refname)' refs/fastdiff/ | git update-ref --stdin
 ```
 
-With the GitHub CLI (`gh`) installed and signed in, fastdiff reads the target branch, title, author, and state from `gh pr view`. Without it the tab is named `PR #123`, compares against the remote's default branch, and shows a notice: a pull request that targets another branch may then list extra changes. A fetch that fails (offline, no access, no such pull request) opens the tab with an explanatory notice. Git runs without prompts, so credentials must come from a credential helper or an SSH agent. A merged pull request whose commits are already part of its target branch can list no changes.
+With the GitHub CLI (`gh`) installed and signed in, fastdiff reads the target branch, title, author, and state from `gh pr view`. Without it the tab is named `PR #123`, compares against the remote's default branch, and shows a notice: a pull request that targets another branch may then list extra changes. A fetch that fails (offline, no access, no such pull request) opens the tab with an explanatory notice. Git runs without prompts, so credentials must come from a credential helper or an SSH agent, and a fetch or `gh` call that takes longer than 180 seconds is stopped with a notice. Opening a pull request needs Git 2.29 or newer, because the fetch uses `--no-write-fetch-head`. A merged pull request whose commits are already part of its target branch can list no changes.
 
 ## Color themes
 

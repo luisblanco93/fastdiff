@@ -1751,6 +1751,7 @@ fn pull_request_fetches_into_private_refs_and_refreshes() {
     // origin is not a GitHub URL, so no details are requested and the notice says so.
     assert!(status.notice.unwrap().contains("default branch"));
     assert_eq!(status.info.base.as_deref(), Some("main"));
+    assert!(status.info.via_origin && status.info.repository.is_none());
     let paths: Vec<_> = status
         .files
         .iter()

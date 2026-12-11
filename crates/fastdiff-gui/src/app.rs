@@ -747,7 +747,11 @@ impl Fastdiff {
     fn matching_tab(&self, request: &OpenRequest, native_windows: bool) -> Option<usize> {
         self.tabs.iter().position(|tab| {
             repository_identity::same_repository(&tab.request, request, native_windows)
-                && tab.request.pull_request == request.pull_request
+                && pull_request::same_pull_request(
+                    tab.request.pull_request.as_ref(),
+                    tab.pull_request.as_ref(),
+                    request.pull_request.as_ref(),
+                )
                 && tab.request.target == request.target
                 && same_wsl(&tab.request, request)
         })

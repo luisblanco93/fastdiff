@@ -2,16 +2,25 @@
 use super::{Repository, ReviewMetadata, parse_commit_id};
 use crate::{
     CancelToken, Error, FileChange, PullRequestInfo, PullRequestSpec, PullRequestStatus, Result,
-    process::{checked, git_command, run},
+    process::{GitOutput, checked, git_command, run, run_network},
 };
 use serde::Deserialize;
-use std::process::{Command, Stdio};
+use std::{
+    process::{Command, Stdio},
+    time::Duration,
+};
 
 const DEFAULT_REMOTE: &str = "origin";
 const SMALL_OUTPUT_LIMIT: usize = 64 * 1024;
 const GH_OUTPUT_LIMIT: usize = 256 * 1024;
 const GH_FIELDS: &str = "number,title,author,state,baseRefName,headRefName";
-const DETAILS_NOTICE: &str = "Pull request details unavailable (the GitHub CLI gh is missing or not signed in). Comparing against the default branch: pull requests that target another branch may show extra changes.";
+/// Same bound as the WSL helper's wait for a pull request.
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(180);
+const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+const TEXT_LIMIT: usize = 200;
+const EXTRA_CHANGES: &str = "Comparing against the default branch: pull requests that target another branch may show extra changes.";
+const DETAILS_NOTICE: &str = "Pull request details unavailable (the GitHub CLI gh is missing, not signed in, or cannot see this pull request).";
+const NOT_GITHUB_NOTICE: &str = "Pull request details are only available for GitHub remotes.";
 
 /// A failure that is shown as a notice instead of an error, so the tab still opens.
 enum Failure {
@@ -34,6 +43,7 @@ type Step<T> = std::result::Result<T, Failure>;
 
 struct Remote {
     name: String,
+    is_origin: bool,
     /// `owner/repo` when the remote is a GitHub repository.
     slug: Option<String>,
 }
@@ -47,6 +57,20 @@ struct GhPullRequest {
     state: Option<String>,
     base_ref_name: String,
     head_ref_name: Option<String>,
+}
+
+impl GhPullRequest {
+    /// Copies the details into `info`, bounded and without control characters.
+    fn fill(self, info: &mut PullRequestInfo) {
+        info.title = self.title.map(|title| clean(&title));
+        info.author = self
+            .author
+            .and_then(|author| author.login)
+            .map(|login| clean(&login));
+        info.state = self.state.map(|state| clean(&state).to_ascii_lowercase());
+        info.base = Some(self.base_ref_name);
+        info.head = self.head_ref_name.map(|head| clean(&head));
+    }
 }
 
 #[derive(Deserialize)]
@@ -135,6 +159,8 @@ impl Repository {
         let remote = self.pull_request_remote(spec, cancel)?;
         let mut info = PullRequestInfo {
             number: spec.number,
+            repository: remote.slug.clone(),
+            via_origin: remote.is_origin,
             title: None,
             author: None,
             state: None,
@@ -145,17 +171,14 @@ impl Repository {
             Some(slug) => self.gh_details(slug, spec.number, cancel)?,
             None => None,
         };
-        let mut notice = None;
-        match details {
+        let notice = match details {
             Some(details) => {
-                info.title = details.title;
-                info.author = details.author.and_then(|author| author.login);
-                info.state = details.state.map(|state| state.to_ascii_lowercase());
-                info.base = Some(details.base_ref_name);
-                info.head = details.head_ref_name;
+                details.fill(&mut info);
+                None
             }
-            None => notice = Some(DETAILS_NOTICE.to_owned()),
-        }
+            None if remote.slug.is_some() => Some(format!("{DETAILS_NOTICE} {EXTRA_CHANGES}")),
+            None => Some(format!("{NOT_GITHUB_NOTICE} {EXTRA_CHANGES}")),
+        };
         match self.compare_pull_request(&remote, spec.number, &mut info, cancel) {
             Ok(files) => Ok(PullRequestStatus {
                 files,
@@ -187,40 +210,7 @@ impl Repository {
             }
         };
         self.validate_branch_name(&base, cancel)?;
-        let head_ref = format!("refs/fastdiff/pull/{number}/head");
-        let base_ref = format!("refs/fastdiff/pull/{number}/base");
-        let mut command = git_command(&self.root);
-        // An empty refmap stops Git from also updating remote-tracking branches, and the
-        // overrides keep the fetch from running background maintenance in the repository.
-        command
-            .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
-            .args([
-                "fetch",
-                "--quiet",
-                "--no-tags",
-                "--no-write-fetch-head",
-                "--no-recurse-submodules",
-                "--refmap=",
-            ])
-            .arg(&remote.name)
-            .arg(format!("+refs/pull/{number}/head:{head_ref}"))
-            .arg(format!("+refs/heads/{base}:{base_ref}"));
-        let output = run(command, SMALL_OUTPUT_LIMIT, cancel)?;
-        if !output.status.success() {
-            return Err(Failure::Unavailable(format!(
-                "Pull request #{number} unavailable: fetching from {} failed: {}",
-                remote.name,
-                summarize(&output.stderr)
-            )));
-        }
-        let (Some(head), Some(base_id)) = (
-            self.commit_id(&head_ref, cancel)?,
-            self.commit_id(&base_ref, cancel)?,
-        ) else {
-            return Err(Failure::Unavailable(format!(
-                "Pull request #{number} unavailable: the fetch did not produce both commits."
-            )));
-        };
+        let (head, base_id) = self.fetch_pull_refs(&remote.name, number, &base, cancel)?;
         let mut command = git_command(&self.root);
         command.args(["merge-base", &base_id, &head]);
         let output = run(command, SMALL_OUTPUT_LIMIT, cancel)?;
@@ -234,6 +224,52 @@ impl Repository {
         let files = self.committed_changes(&merge_base, &head, &mut metadata, cancel)?;
         self.remember_filter_overrides(&metadata);
         Ok(files)
+    }
+
+    /// Fetches the pull request head and its target branch into `refs/fastdiff/pull/<n>/` and
+    /// returns their commit IDs.
+    fn fetch_pull_refs(
+        &self,
+        remote: &str,
+        number: u64,
+        base: &str,
+        cancel: &CancelToken,
+    ) -> Step<(String, String)> {
+        let head_ref = format!("refs/fastdiff/pull/{number}/head");
+        let base_ref = format!("refs/fastdiff/pull/{number}/base");
+        let mut command = git_command(&self.root);
+        // An empty refmap stops Git from also updating remote-tracking branches. The overrides
+        // keep the fetch from running hooks or background maintenance in the repository.
+        command
+            .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c"])
+            .arg(format!("core.hooksPath={NULL_DEVICE}"))
+            .args([
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-recurse-submodules",
+                "--refmap=",
+            ])
+            .arg(remote)
+            .arg(format!("+refs/pull/{number}/head:{head_ref}"))
+            .arg(format!("+refs/heads/{base}:{base_ref}"));
+        let output = run_network(command, SMALL_OUTPUT_LIMIT, cancel, NETWORK_TIMEOUT)?;
+        if !output.status.success() || output.timed_out {
+            return Err(Failure::Unavailable(format!(
+                "Pull request #{number} unavailable: fetching from {remote} {}",
+                failure_reason(&output)
+            )));
+        }
+        match (
+            self.commit_id(&head_ref, cancel)?,
+            self.commit_id(&base_ref, cancel)?,
+        ) {
+            (Some(head), Some(base)) => Ok((head, base)),
+            _ => Err(Failure::Unavailable(format!(
+                "Pull request #{number} unavailable: the fetch did not produce both commits."
+            ))),
+        }
     }
 
     /// Reads configured remotes only; no network access.
@@ -250,6 +286,7 @@ impl Repository {
                 })?;
             return Ok(Remote {
                 name: name.clone(),
+                is_origin: true,
                 slug: github_slug(url).map(|(owner, repo)| format!("{owner}/{repo}")),
             });
         };
@@ -270,6 +307,7 @@ impl Repository {
         })?;
         Ok(Remote {
             name: name.clone(),
+            is_origin: name == DEFAULT_REMOTE,
             slug: Some(format!("{owner}/{repo}")),
         })
     }
@@ -306,11 +344,11 @@ impl Repository {
             .env("GH_PROMPT_DISABLED", "1")
             .env("GH_NO_UPDATE_NOTIFIER", "1")
             .stdin(Stdio::null());
-        let output = match run(command, GH_OUTPUT_LIMIT, cancel) {
+        let output = match run_network(command, GH_OUTPUT_LIMIT, cancel, NETWORK_TIMEOUT) {
             Err(Error::GitUnavailable(_) | Error::OutputLimit) => return Ok(None),
             result => result?,
         };
-        if !output.status.success() {
+        if output.timed_out || !output.status.success() {
             return Ok(None);
         }
         Ok(parse_gh_details(&output.stdout, number))
@@ -331,11 +369,11 @@ impl Repository {
         }
         let mut command = git_command(&self.root);
         command.args(["ls-remote", "--symref", remote, "HEAD"]);
-        let output = run(command, SMALL_OUTPUT_LIMIT, cancel)?;
-        if !output.status.success() {
+        let output = run_network(command, SMALL_OUTPUT_LIMIT, cancel, NETWORK_TIMEOUT)?;
+        if !output.status.success() || output.timed_out {
             return Err(Failure::Unavailable(format!(
-                "Pull request unavailable: could not read the default branch of {remote}: {}",
-                summarize(&output.stderr)
+                "Pull request unavailable: reading the default branch of {remote} {}",
+                failure_reason(&output)
             )));
         }
         let text = String::from_utf8_lossy(&output.stdout);
@@ -371,6 +409,32 @@ fn parse_gh_details(json: &[u8], number: u64) -> Option<GhPullRequest> {
     serde_json::from_slice::<GhPullRequest>(json)
         .ok()
         .filter(|details| details.number == number)
+}
+
+/// Why a network command failed, for the end of a notice sentence.
+fn failure_reason(output: &GitOutput) -> String {
+    if output.timed_out {
+        format!("timed out after {} s", NETWORK_TIMEOUT.as_secs())
+    } else {
+        format!("failed: {}", summarize(&output.stderr))
+    }
+}
+
+/// Text shown in the tab: control characters (including newlines) become spaces and the length
+/// is bounded.
+fn clean(text: &str) -> String {
+    let text: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let text = text.trim();
+    if text.chars().count() > TEXT_LIMIT {
+        let mut cut: String = text.chars().take(TEXT_LIMIT).collect();
+        cut.push('\u{2026}');
+        cut
+    } else {
+        text.to_owned()
+    }
 }
 
 /// One line of Git's error output, bounded for display in a notice.
@@ -504,6 +568,10 @@ mod tests {
             ),
             ("main", Some("fix"))
         );
+        assert_eq!(clean("a\nb\tc\u{7}  "), "a b c");
+        let long = clean(&"x".repeat(500));
+        assert_eq!(long.chars().count(), TEXT_LIMIT + 1);
+        assert!(long.ends_with('\u{2026}'));
         assert!(parse_gh_details(json, 8).is_none());
         assert!(parse_gh_details(b"not json", 7).is_none());
         assert!(parse_gh_details(br#"{"number":7}"#, 7).is_none());

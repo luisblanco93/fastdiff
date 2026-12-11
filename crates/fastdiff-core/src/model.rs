@@ -126,6 +126,10 @@ pub struct PullRequestSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestInfo {
     pub number: u64,
+    /// `owner/repo` of the GitHub remote the pull request was fetched from, when it is one.
+    pub repository: Option<String>,
+    /// Whether that remote is `origin`, which is what `--pr` uses.
+    pub via_origin: bool,
     pub title: Option<String>,
     pub author: Option<String>,
     pub state: Option<String>,
