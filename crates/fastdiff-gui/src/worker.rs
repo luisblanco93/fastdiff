@@ -743,6 +743,10 @@ fn run_with_discovery(
                 | Command::Document {
                     generation: requested,
                     ..
+                }
+                | Command::CommittedDocument {
+                    generation: requested,
+                    ..
                 },
                 token,
             )) = &job

@@ -1833,6 +1833,33 @@ fn pull_request_fetches_into_private_refs_and_refreshes() {
             .committed_text(&committed.head, &outside, &cancel)
             .is_err()
     );
+
+    // What Git returns for paths that are not plain files of the commit.
+    git(root, &["checkout", "-q", "-b", "odd-paths"]);
+    write(root, "dir/inner", "inner\n");
+    write(root, "a:b", "colon\n");
+    write(root, "x^", "caret\n");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("a:b", root.join("link")).unwrap();
+    commit(root);
+    let odd = git_text(root, &["rev-parse", "HEAD"]);
+    let read = |name: &str| {
+        let path = fastdiff_core::GitPath(name.as_bytes().to_vec());
+        repository
+            .committed_text(&odd, &path, &cancel)
+            .map(|document| document.text)
+            .map_err(|error| error.to_string())
+    };
+    // A tree is not a file, with or without a trailing slash.
+    assert!(read("dir").unwrap_err().contains("bad file"));
+    assert!(read("dir/").is_err());
+    // Revision syntax characters in a name are part of the name, not an operator.
+    assert_eq!(read("x^").unwrap(), "caret\n");
+    assert_eq!(read("a:b").unwrap(), "colon\n");
+    assert!(read("missing^").is_err());
+    // A symlink reads as the text of its target path.
+    #[cfg(unix)]
+    assert_eq!(read("link").unwrap(), "a:b");
 }
 
 #[test]

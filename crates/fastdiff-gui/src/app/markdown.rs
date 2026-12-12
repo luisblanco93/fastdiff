@@ -102,7 +102,7 @@ impl ReviewTab {
     pub(super) fn toggle_markdown(&mut self) {
         if self.is_pull_request() {
             if self.document_mode || self.pull_request_preview_offered() {
-                self.toggle_pull_request_preview();
+                self.press_pull_request_preview();
             }
         } else if self.markdown_selectable() {
             self.open_markdown_rendered();

@@ -140,6 +140,15 @@ fn the_selected_last_tab_is_scrolled_into_the_visible_strip() {
         .get_by_label("Close the-name-grows-once-it-is-known.rs tab")
         .rect();
     assert!(close.right() <= plus_left(&harness), "close at {close:?}");
+    // A name that grows while the strip starts to overflow in the same pass is revealed too.
+    let mut small = self::harness(app_with_tabs(4), 700.0);
+    small.state_mut().tabs[3].request.repository =
+        "/d/this-title-makes-the-strip-overflow.rs".into();
+    small.run_steps(6);
+    let close = small
+        .get_by_label("Close this-title-makes-the-strip-overflow.rs tab")
+        .rect();
+    assert!(close.right() <= plus_left(&small), "close at {close:?}");
     // The + stays visible between the strip and the controls, with the controls' usual gap.
     let plus = harness.get_by_label("Open a pull request").rect();
     assert!(

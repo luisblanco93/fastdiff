@@ -5,7 +5,7 @@ use crate::{
         markdown::{MARKDOWN_LIMIT_NOTICE, MarkdownDisplay, MarkdownView},
     },
     settings::SettingsStore,
-    sidebar::FileTree,
+    sidebar::{FileTree, TreeView},
     state::Preferences,
     theme::ThemeId,
     worker::{Event, Worker},
@@ -487,7 +487,9 @@ impl ReviewTab {
                     message,
                 } if generation == self.generation => {
                     self.error = Some(message);
-                    if self.document_mode || self.provisional {
+                    // A pull request's refresh can fail (offline) while its preview is fine, so
+                    // the preview stays, as a diff does.
+                    if (self.document_mode && !self.is_pull_request()) || self.provisional {
                         self.provisional = false;
                         self.presentation = None;
                         self.clear_search_results();
@@ -1408,13 +1410,16 @@ impl Fastdiff {
         let files = Arc::clone(&tab.files);
         let root = tab.root.clone();
         let current = tab.selected.clone();
+        let view = TreeView {
+            root: &root,
+            files: &files,
+            selected: current.as_ref(),
+            theme,
+        };
         let selected = tree.show_with_menu(
             ui,
-            &root,
-            &files,
+            view,
             &mut filter,
-            current.as_ref(),
-            theme,
             Some(&mut |ui: &mut egui::Ui, file: &FileChange| {
                 Self::copy_menu(tab, ui, &file.path.display(), Some(&file.path));
             }),

@@ -17,7 +17,16 @@ pub(crate) use paint::{
 };
 use paint::{row_button, search_field};
 
-/// Fills in the context menu of one file row.
+/// What the tree shows: the repository root, its changed files, the selected one, and whether
+/// the theme's icons are used.
+#[derive(Clone, Copy)]
+pub struct TreeView<'a> {
+    pub root: &'a str,
+    pub files: &'a [FileChange],
+    pub selected: Option<&'a GitPath>,
+    pub theme: bool,
+}
+
 pub(crate) type RowMenu<'a> = dyn FnMut(&mut Ui, &FileChange) + 'a;
 
 const ROW_HEIGHT: f32 = 24.0;
@@ -117,21 +126,29 @@ impl FileTree {
         selected: Option<&GitPath>,
         theme: bool,
     ) -> Option<usize> {
-        self.show_with_menu(ui, root, files, filter, selected, theme, None)
+        let view = TreeView {
+            root,
+            files,
+            selected,
+            theme,
+        };
+        self.show_with_menu(ui, view, filter, None)
     }
 
     /// Like `show`, with a context menu on each file row that `menu` fills in for that file.
-    #[allow(clippy::too_many_arguments)]
     pub fn show_with_menu(
         &mut self,
         ui: &mut Ui,
-        root: &str,
-        files: &[FileChange],
+        view: TreeView,
         filter: &mut String,
-        selected: Option<&GitPath>,
-        theme: bool,
         mut menu: Option<&mut RowMenu>,
     ) -> Option<usize> {
+        let TreeView {
+            root,
+            files,
+            selected,
+            theme,
+        } = view;
         search_field(ui, filter);
         self.rows(filter);
         let mut choice = self.keyboard(ui, filter);

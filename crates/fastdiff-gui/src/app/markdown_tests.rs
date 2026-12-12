@@ -529,6 +529,11 @@ fn pull_request_markdown_has_one_preview_toggle_that_is_disabled_for_deleted_fil
     harness.key_press_modifiers(CTRL_SHIFT, egui::Key::V);
     harness.run_steps(3);
     assert!(harness.state().tabs[0].document_mode);
+    // After a search switched to the source, the shortcut brings the rendering back like the button.
+    harness.state_mut().tabs[0].markdown.set_source(true);
+    harness.key_press_modifiers(CTRL_SHIFT, egui::Key::V);
+    harness.run_steps(3);
+    assert!(harness.state().tabs[0].document_mode && !harness.state().tabs[0].markdown.is_source());
 
     // Switching files returns to the diff; a deleted file has nothing to preview.
     harness.state_mut().tabs[0].select_file(1, false);

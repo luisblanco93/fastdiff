@@ -68,7 +68,8 @@ impl ReviewTab {
             .selected_change()
             .filter(|_| self.pull_request_preview_offered())?;
         let committed = file.committed.as_ref()?;
-        (!committed.status.starts_with('D')).then(|| (committed.head.clone(), file.path.clone()))
+        (!committed.status.starts_with('D'))
+            .then(|| (committed.head.clone(), committed.path.clone()))
     }
 
     /// Preview on loads the head version of the file rendered; off returns to the diff. Switching
@@ -95,7 +96,10 @@ impl ReviewTab {
             return false;
         };
         self.document_mode = true;
-        self.markdown.set_source(false);
+        if !keep {
+            // A refresh keeps the source view the user chose.
+            self.markdown.set_source(false);
+        }
         self.generation += 1;
         self.loading = true;
         self.provisional = false;
@@ -132,12 +136,17 @@ impl ReviewTab {
             )
             .on_hover_text(hover);
         if response.clicked() {
-            if self.document_mode && self.markdown.is_source() {
-                // A search switched to the source; Preview brings the rendering back.
-                self.markdown.set_source(false);
-            } else {
-                self.toggle_pull_request_preview();
-            }
+            self.press_pull_request_preview();
+        }
+    }
+
+    /// What the Preview button and Ctrl+Shift+V do: bring the rendering back after a search
+    /// switched to the source, otherwise turn the preview on or off.
+    pub(super) fn press_pull_request_preview(&mut self) {
+        if self.document_mode && self.markdown.is_source() {
+            self.markdown.set_source(false);
+        } else {
+            self.toggle_pull_request_preview();
         }
     }
 
