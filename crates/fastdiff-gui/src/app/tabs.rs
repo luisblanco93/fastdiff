@@ -163,7 +163,14 @@ pub(super) fn tab_suffixes(titles: &[&str]) -> Vec<Option<String>> {
 impl Fastdiff {
     pub(super) fn tab_bar(&mut self, ui: &mut egui::Ui) {
         let selection = self.selection();
-        let reveal_selected = reveal_selected(ui, selection);
+        let selection_changed = reveal_selected(ui, selection);
+        // The pass after a change reveals again: the strip clamps a scroll to the width it had
+        // the pass before, so a tab that just grew or arrived is only half in view the first time.
+        let reveal_again = ui
+            .data(|data| data.get_temp::<bool>(reveal_again_id(ui)))
+            .unwrap_or(false);
+        let reveal_selected = selection_changed || reveal_again;
+        let mut selected_grew = false;
         let titles = tab_titles(&self.tabs);
         // A pull request tab is named after the pull request, not its repository folder.
         let labels: Vec<Option<String>> = self
@@ -267,6 +274,15 @@ impl Fastdiff {
                                 })
                                 .inner;
                             drag.record(index, &handle);
+                            if selected {
+                                // The title of a pull request arrives after its tab opened.
+                                let width = handle.rect.width();
+                                let key = ui.id().with(("selected-tab-width", tab.id));
+                                let previous = ui.data(|data| data.get_temp::<f32>(key));
+                                selected_grew |=
+                                    previous.is_some_and(|previous| (previous - width).abs() > 0.5);
+                                ui.data_mut(|data| data.insert_temp(key, width));
+                            }
                         }
                         if drag.dragged.is_some() {
                             scroll_strip_at_edge(ui);
@@ -312,7 +328,14 @@ impl Fastdiff {
             // Read again: a click on a tab this pass already moved the selection, and storing
             // it now keeps that click from scrolling the strip on the next pass.
             let selection = self.selection();
-            ui.data_mut(|data| data.insert_temp(selection_id(ui), selection));
+            let reveal_next = selection_changed || selected_grew;
+            ui.data_mut(|data| {
+                data.insert_temp(selection_id(ui), selection);
+                data.insert_temp(reveal_again_id(ui), reveal_next);
+            });
+            if reveal_next {
+                ui.ctx().request_repaint();
+            }
         }
         ui.separator();
         if drag.dragged.is_some() {
@@ -484,6 +507,10 @@ fn overflow_id(ui: &egui::Ui) -> egui::Id {
 
 fn controls_width_id(ui: &egui::Ui) -> egui::Id {
     ui.id().with("global-controls-width")
+}
+
+fn reveal_again_id(ui: &egui::Ui) -> egui::Id {
+    ui.id().with("reveal-selected-again")
 }
 
 fn selection_id(ui: &egui::Ui) -> egui::Id {

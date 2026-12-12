@@ -96,13 +96,17 @@ fn closing_tabs_until_they_fit_removes_the_scroll_bar_band() {
     assert_eq!(content_top(&harness), content_top(&fitting));
 }
 
+/// Where the visible strip ends: the + follows it.
+fn plus_left(harness: &Harness<'static, Fastdiff>) -> f32 {
+    harness.get_by_label("Open a pull request").rect().left()
+}
+
 #[test]
 fn the_selected_last_tab_is_scrolled_into_the_visible_strip() {
     let mut harness = harness(app_with_tabs(20), 700.0);
     harness.run();
     harness.run();
     let last = harness.get_by_label("file19.rs").rect();
-    // The strip ends where the window-wide controls begin.
     let strip_end = harness.get_by_label("UI −").rect().left();
     assert!(
         last.right() <= strip_end && last.left() >= 0.0,
@@ -110,11 +114,37 @@ fn the_selected_last_tab_is_scrolled_into_the_visible_strip() {
         last.left(),
         last.right()
     );
+    // The whole tab, close button included, is inside the strip.
+    let close = harness.get_by_label("Close file19.rs tab").rect();
+    assert!(close.right() <= plus_left(&harness), "close at {close:?}");
+    // So is a tab that is added last or whose name grows once it is known.
+    let state = harness.state_mut();
+    state.tabs.push(document_tab(
+        "/d/a-much-longer-document-name-than-the-others.rs",
+    ));
+    state.selected_tab = state.tabs.len() - 1;
+    harness.run_steps(6);
+    let close = harness
+        .get_by_label("Close a-much-longer-document-name-than-the-others.rs tab")
+        .rect();
+    assert!(close.right() <= plus_left(&harness), "close at {close:?}");
+    let state = harness.state_mut();
+    state.tabs.push(document_tab("/d/s.rs"));
+    state.selected_tab = state.tabs.len() - 1;
+    harness.run_steps(6);
+    let state = harness.state_mut();
+    let last_index = state.tabs.len() - 1;
+    state.tabs[last_index].request.repository = "/d/the-name-grows-once-it-is-known.rs".into();
+    harness.run_steps(6);
+    let close = harness
+        .get_by_label("Close the-name-grows-once-it-is-known.rs tab")
+        .rect();
+    assert!(close.right() <= plus_left(&harness), "close at {close:?}");
     // The + stays visible between the strip and the controls, with the controls' usual gap.
     let plus = harness.get_by_label("Open a pull request").rect();
     assert!(
-        plus.left() >= last.right(),
-        "+ at {plus:?}, last tab {last:?}"
+        plus.left() >= close.right(),
+        "+ at {plus:?}, close {close:?}"
     );
     assert!(
         (strip_end - plus.right() - 8.0).abs() <= 0.5,
