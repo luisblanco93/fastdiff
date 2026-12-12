@@ -3,7 +3,8 @@
 //! The text comes from rows the GUI already received, so no helper protocol change is needed and
 //! nothing here reads files or the network. Images degrade because no file or HTTP loader exists.
 
-use super::markdown_blocks::{BlockKind, MarkdownBlock, split_blocks};
+use super::markdown_blocks::{BlockKind, MarkdownBlock};
+use super::markdown_front_matter::{self, Row, split_document};
 use crate::worker::PreparedDocument;
 use egui::layers::ShapeIdx;
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
@@ -316,6 +317,7 @@ pub(crate) struct MarkdownView {
     source: bool,
     // A `Weak` keeps the allocation reserved, so a later document cannot reuse the address.
     built_from: Option<Weak<PreparedDocument>>,
+    front_matter: Vec<Row>,
     blocks: Vec<MarkdownBlock>,
     too_large: bool,
 }
@@ -343,6 +345,7 @@ impl MarkdownView {
 
     /// Drops the rendered text without changing the chosen mode.
     pub(crate) fn clear(&mut self) {
+        self.front_matter = Vec::new();
         self.blocks = Vec::new();
         self.built_from = None;
         self.too_large = false;
@@ -365,6 +368,7 @@ impl MarkdownView {
                 .map_or(&[][..], |comparison| comparison.rows.as_slice());
             let bytes = rows.iter().map(|row| row.right.len() + 1).sum::<usize>();
             self.too_large = !fits_render_limit(bytes);
+            self.front_matter = Vec::new();
             self.blocks = Vec::new();
             if !self.too_large {
                 let mut text = String::with_capacity(bytes);
@@ -374,7 +378,7 @@ impl MarkdownView {
                     }
                     text.push_str(&row.right);
                 }
-                self.blocks = split_blocks(&text);
+                (self.front_matter, self.blocks) = split_document(&text);
             }
             self.built_from = Some(Arc::downgrade(document));
         }
@@ -397,7 +401,7 @@ impl MarkdownView {
         let first_new = ui.ctx().output(|output| output.commands.len());
         let family = super::markdown_font::preview_font_family(ui.ctx());
         let (body, _, _) = preview_sizes(font_size);
-        let (cache, blocks) = (&mut self.cache, &self.blocks);
+        let (cache, rows, blocks) = (&mut self.cache, &self.front_matter, &self.blocks);
         egui::ScrollArea::vertical()
             .id_salt(id)
             .auto_shrink([false, false])
@@ -409,6 +413,7 @@ impl MarkdownView {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
                     apply_preview_style(ui.style_mut(), font_size, family);
                     ui.add_space(PREVIEW_VERTICAL_MARGIN);
+                    markdown_front_matter::show_table(ui, rows);
                     let mut previous = None;
                     for (index, block) in blocks.iter().enumerate() {
                         // Added here, not at the end of the previous block: space inside a block
@@ -440,6 +445,7 @@ impl MarkdownView {
 
 #[cfg(test)]
 mod tests {
+    use super::super::markdown_blocks::split_blocks;
     use super::*;
     use fastdiff_core::CancelToken;
 

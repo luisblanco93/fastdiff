@@ -15,7 +15,7 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 
 - Copy path, patch, and source now open from a right-click on the path above the content or on a file in the tree, instead of a Copy button in the path row. The copy shortcuts are unchanged.
 - **Source** replaces **Full file** and **Git Diff**. It is available for every file in the changes list and shows the file without its diff; Markdown files also keep **Preview**. The changes list now stays visible beside the file; click **Side by side**, **Unified**, a Git view, or a file in the list, or press Ctrl+1–4, to return to the changes. A tab opened for one file with `fastdiff <file>` now shows only that file; open the repository to see its diff.
-- YAML front matter at the top of a Markdown file now shows in the preview as a code block with its lines and indentation, instead of one large heading.
+- YAML front matter at the top of a Markdown file now shows in the preview as a table, as in VS Code, instead of one large heading.
 
 ### Fixed
 
