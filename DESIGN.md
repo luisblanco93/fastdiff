@@ -206,8 +206,8 @@ A single-window shell: tab strip (tabs left, window-wide UI scale and Help right
 - **Rhythm:** interactive rows are 24px (tabs, tree rows, tab close targets); Reflog rows are 22px; item spacing is egui's 8×3.
 - **Diff:** both panes share one vertical scroll position; each pane scrolls long lines horizontally with a fixed 64px gutter. Below 640px of diff width side-by-side becomes unified; it returns at 680px.
 - **Context folding:** unchanged runs longer than 8 lines collapse to 3 lines at each edge plus a fold row.
-- **Toolbar rows:** one row from 620px of width; below that, search and Full file / Git Diff on the first row and the Git views on the second. egui cannot wrap widget groups, so the break is an explicit threshold.
-- **Path row:** above the content, the selected path (truncated) at the left, Side by side | Unified and Copy at the right. It is always shown.
+- **Toolbar rows:** one row from 480px of width; below that, search on the first row and the Git views on the second. A tab opened for one file has no Git views. egui cannot wrap widget groups, so the break is an explicit threshold.
+- **Path row:** above the content, the selected path (truncated) at the left, Side by side | Unified (diffs only), Preview (Markdown only) | Source, and Copy at the right. It is always shown.
 - **Density:** compact by default; controls are reflowed, never hidden.
 
 ## Elevation & Depth
@@ -234,9 +234,9 @@ Compact and utilitarian: small, unadorned, every state legible.
 - **Window controls:** UI −, zoom percentage, UI +, and Help sit at the right end of the tab row.
 
 ### Toolbar buttons
-- **Shape:** 2px radius. Plain buttons (Copy, search arrows) have a Chrome Control fill; the Full file / Git Diff, Git view and layout choices are frameless until selected.
-- **Selected (Full file / Git Diff / All / Unstaged / Staged / Unpushed / Side by side / Unified):** Chrome Selection fill with Chrome Focus label.
-- **Disabled:** dimmed; Git filters are disabled in Full file mode.
+- **Shape:** 2px radius. Plain buttons (Copy, search arrows) have a Chrome Control fill; the Git view, layout and Preview / Source choices are frameless until selected.
+- **Selected (All / Unstaged / Staged / Unpushed / Side by side / Unified / Preview / Source):** Chrome Selection fill with Chrome Focus label. While the file is shown without its diff, Preview or Source is selected and no Git view is.
+- **Disabled:** dimmed; Preview and Source are disabled for a deleted file.
 - **Search arrows:** Previous / Next match, 20px, drawn as up/down chevrons (egui's default fonts have no arrow glyphs) and flush against the search field with a 1px gap.
 - **Small buttons:** UI − / UI +, Help use egui's small style (about 15px high).
 

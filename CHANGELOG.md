@@ -6,9 +6,13 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 
 ### Added
 
-- Images now show as pictures. `fastdiff logo.png`, or **Full file** on an image in the changes list, opens the picture with its size in pixels and its file size. A changed image in **Git Diff** shows **Before** and **After**, each with its size, side by side or stacked to match the layout you chose. A new image shows only After and a deleted one only Before. It works in All, Unstaged, Staged, and Unpushed, and editing the image on disk updates the view without F5.
+- Images now show as pictures. `fastdiff logo.png`, or **Source** on an image in the changes list, opens the picture with its size in pixels and its file size. The diff of a changed image shows **Before** and **After**, each with its size, side by side or stacked to match the layout you chose. A new image shows only After and a deleted one only Before. It works in All, Unstaged, Staged, and Unpushed, and editing the image on disk updates the view without F5.
 - PNG, JPEG, GIF (first frame), WebP, BMP, and ICO are supported. Pictures shrink to fit and are never enlarged, with a gray checkerboard behind them to show transparency. Images over 10 MiB or 64 megapixels, damaged images, and Git LFS pointer files show a short message for that side, and the other side still shows. SVG, zoom, and pixel comparison are not included.
 - The helper protocol is now 6. Update the Windows GUI and the WSL helper together.
+
+### Changed
+
+- **Source** replaces **Full file** and **Git Diff**. It is available for every file in the changes list and shows the file without its diff; Markdown files also keep **Preview**. Click All, Unstaged, Staged, or Unpushed, or press Ctrl+1–4, to return to the diff. A tab opened for one file with `fastdiff <file>` now shows only that file; open the repository to see its diff.
 
 ## [1.4.2] - 2026-12-09
 

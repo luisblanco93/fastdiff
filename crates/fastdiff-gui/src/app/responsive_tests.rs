@@ -114,10 +114,13 @@ fn long_repository_status_fits_the_window() {
 
 #[test]
 fn narrow_toolbar_keeps_controls_and_filter_inside_window() {
-    for width in [420.0, 640.0, 1100.0] {
+    for width in [420.0, 500.0, 640.0, 1100.0] {
+        // A Markdown diff has the longest row of buttons beside the path.
+        let mut app = viewer();
+        app.tabs[0].selected = Some(GitPath(b"docs/a/long/folder/README.md".to_vec()));
         let mut harness = Harness::builder()
             .with_size(egui::vec2(width, 720.0))
-            .build_state(|context, app| app.show(context), viewer());
+            .build_state(|context, app| app.show(context), app);
         harness.run();
         for label in [
             "Help",
@@ -125,14 +128,14 @@ fn narrow_toolbar_keeps_controls_and_filter_inside_window() {
             "Previous match",
             "Next match",
             "Search diff",
-            "Full file",
-            "Git Diff",
             "All",
             "Unstaged",
             "Staged",
             "Unpushed",
             "Side by side",
             "Unified",
+            "Preview",
+            "Source",
             "Copy",
             "100%",
             "UI −",
@@ -498,18 +501,17 @@ fn newly_selected_overflow_tab_and_its_close_control_scroll_into_view() {
 
 #[test]
 fn toolbar_breaks_into_two_rows_below_the_threshold_and_keeps_search_first() {
-    for (width, two_rows) in [(420.0, true), (640.0, false), (1100.0, false)] {
+    for (width, two_rows) in [(420.0, true), (500.0, false), (1100.0, false)] {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(width, 720.0))
             .build_state(|context, app| app.show(context), viewer());
         harness.run();
         let search = harness.get_by_label("Search diff").rect();
-        let full = harness.get_by_label("Full file").rect();
         let unstaged = harness
             .get_by_role_and_label(Role::Button, "Unstaged")
             .rect();
         assert!(
-            search.left() < full.left(),
+            two_rows || search.right() < unstaged.left(),
             "{width}: search must come first"
         );
         assert_eq!(
