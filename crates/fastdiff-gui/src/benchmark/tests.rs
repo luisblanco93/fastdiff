@@ -36,6 +36,7 @@ fn request(repository: &str) -> OpenRequest {
         wsl: None,
         theme: false,
         color_theme: None,
+        pull_request: None,
     }
 }
 

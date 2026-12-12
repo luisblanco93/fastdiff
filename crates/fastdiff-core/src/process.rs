@@ -10,7 +10,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, ScopedJoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, Default)]
@@ -33,6 +33,8 @@ impl CancelToken {
 }
 
 pub(crate) struct GitOutput {
+    /// Set when a network run exceeded its deadline and its process tree was terminated.
+    pub timed_out: bool,
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
@@ -68,12 +70,49 @@ pub(crate) fn git_command(root: &Path) -> Command {
 }
 
 /// Drain both pipes concurrently so a noisy Git cannot deadlock the parent.
-pub(crate) fn run(mut command: Command, limit: usize, cancel: &CancelToken) -> Result<GitOutput> {
+pub(crate) fn run(command: Command, limit: usize, cancel: &CancelToken) -> Result<GitOutput> {
+    run_with(command, limit, cancel, None)
+}
+
+/// Runs a command that talks to the network. On Unix the child leads its own session, so it has
+/// no controlling terminal: ssh cannot prompt for a passphrase there, and a background process
+/// group of the user's terminal could be stopped by SIGTTIN, which `try_wait` does not see. The
+/// deadline terminates the process tree and sets `timed_out`.
+pub(crate) fn run_network(
+    command: Command,
+    limit: usize,
+    cancel: &CancelToken,
+    timeout: Duration,
+) -> Result<GitOutput> {
+    run_with(command, limit, cancel, Some(timeout))
+}
+
+fn run_with(
+    mut command: Command,
+    limit: usize,
+    cancel: &CancelToken,
+    timeout: Option<Duration>,
+) -> Result<GitOutput> {
     cancel.check()?;
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        command.process_group(0);
+        if timeout.is_some() {
+            // SAFETY: the closure runs in the forked child before exec and calls only
+            // setsid, which is async-signal-safe and touches no parent memory. The child is
+            // not a process group leader (it skips `process_group`), so setsid succeeds and
+            // makes its pid the process group id, which `terminate_tree` relies on.
+            unsafe {
+                command.pre_exec(|| {
+                    if libc::setsid() == -1 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        } else {
+            command.process_group(0);
+        }
     }
     #[cfg(windows)]
     {
@@ -106,8 +145,11 @@ pub(crate) fn run(mut command: Command, limit: usize, cancel: &CancelToken) -> R
         .ok_or_else(|| Error::InvalidData("missing stderr".into()))?;
     let out_reader = read_pipe(stdout, limit, overflow.clone());
     let err_reader = read_pipe(stderr, 64 * 1024, overflow.clone());
+    let deadline = timeout.map(|timeout| Instant::now() + timeout);
+    let mut timed_out = false;
     let status = loop {
-        if cancel.is_cancelled() || overflow.load(Ordering::Acquire) {
+        timed_out = timed_out || deadline.is_some_and(|at| Instant::now() >= at);
+        if cancel.is_cancelled() || overflow.load(Ordering::Acquire) || timed_out {
             #[cfg(unix)]
             terminate_tree(child.id());
             #[cfg(windows)]
@@ -142,6 +184,7 @@ pub(crate) fn run(mut command: Command, limit: usize, cancel: &CancelToken) -> R
         return Err(Error::OutputLimit);
     }
     Ok(GitOutput {
+        timed_out,
         status: status?,
         stdout,
         stderr,

@@ -1,4 +1,7 @@
-use fastdiff_core::{CancelToken, FileChange, GitPath, ReflogRequest, Repository, RowKind, View};
+use fastdiff_core::{
+    CancelToken, Error, FileChange, GitPath, PullRequestSpec, ReflogRequest, Repository, RowKind,
+    View,
+};
 use std::{fs, path::Path, process::Command};
 use tempfile::TempDir;
 
@@ -1694,6 +1697,199 @@ fn all_merges_fallback_commits_with_working_changes() {
     assert_eq!(base_of(shared), rev(dir.path(), "origin/main"));
 }
 
+fn git_text(root: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// A local clone whose `origin` is a bare repository holding a fork-style `refs/pull/1/head`.
+/// `main` moves on after the pull request branched, so the merge base is the first commit.
+fn pull_request_fixture() -> (TempDir, TempDir) {
+    let bare = tempfile::tempdir().unwrap();
+    git(bare.path(), &["init", "--bare", "-b", "main"]);
+    let dir = repo();
+    let root = dir.path();
+    write(root, "a", "base\n");
+    commit(root);
+    git(
+        root,
+        &["remote", "add", "origin", bare.path().to_str().unwrap()],
+    );
+    git(root, &["push", "origin", "main"]);
+    git(root, &["checkout", "-b", "pr"]);
+    write(root, "a", "pr\n");
+    write(root, "b", "new\n");
+    commit(root);
+    git(root, &["push", "origin", "pr:refs/pull/1/head"]);
+    git(root, &["checkout", "main"]);
+    write(root, "c", "main moved\n");
+    commit(root);
+    git(root, &["push", "origin", "main"]);
+    git(root, &["remote", "set-head", "origin", "main"]);
+    (dir, bare)
+}
+
+#[test]
+fn pull_request_fetches_into_private_refs_and_refreshes() {
+    let (dir, _bare) = pull_request_fixture();
+    let root = dir.path();
+    // A stale remote-tracking branch must stay untouched by the pull request fetch.
+    git(root, &["update-ref", "refs/remotes/origin/main", "main~1"]);
+    let refs_before = git_text(root, &["for-each-ref", "--format=%(refname) %(objectname)"]);
+    let repository = Repository::discover(root).unwrap();
+    let cancel = CancelToken::default();
+    let spec = PullRequestSpec {
+        repository: None,
+        number: 1,
+    };
+    let status = repository.pull_request(&spec, &cancel).unwrap();
+    // origin is not a GitHub URL, so no details are requested and the notice says so.
+    assert!(status.notice.unwrap().contains("default branch"));
+    assert_eq!(status.info.base.as_deref(), Some("main"));
+    assert!(status.info.via_origin && status.info.repository.is_none());
+    let paths: Vec<_> = status
+        .files
+        .iter()
+        .map(|file| (file.path.0.clone(), file.status.clone()))
+        .collect();
+    assert_eq!(
+        paths,
+        [(b"a".to_vec(), "M".into()), (b"b".to_vec(), "A".into())]
+    );
+    let committed = status.files[0].committed.as_ref().unwrap();
+    assert_eq!(committed.base, git_text(root, &["rev-parse", "main~1"]));
+    assert_eq!(committed.head, git_text(root, &["rev-parse", "pr"]));
+    let comparison = &repository
+        .diff(&status.files[0], View::PullRequest, &cancel)
+        .unwrap()
+        .comparisons[0];
+    assert_eq!(comparison.label, "Pull request");
+    let patch = &comparison.patch;
+    assert!(patch.contains("-base") && patch.contains("+pr"));
+
+    let refs_after = git_text(root, &["for-each-ref", "--format=%(refname) %(objectname)"]);
+    let added: Vec<_> = refs_after
+        .lines()
+        .filter(|line| !refs_before.contains(line))
+        .map(|line| line.split(' ').next().unwrap())
+        .collect();
+    assert_eq!(
+        added,
+        ["refs/fastdiff/pull/1/base", "refs/fastdiff/pull/1/head"]
+    );
+    assert_eq!(refs_after.lines().count(), refs_before.lines().count() + 2);
+    assert!(!root.join(".git/FETCH_HEAD").exists());
+
+    git(root, &["checkout", "pr"]);
+    write(root, "b", "updated\n");
+    commit(root);
+    git(root, &["push", "origin", "pr:refs/pull/1/head"]);
+    git(root, &["checkout", "main"]);
+    let status = repository.pull_request(&spec, &cancel).unwrap();
+    let b = status
+        .files
+        .iter()
+        .find(|file| file.path.0 == b"b")
+        .unwrap();
+    let patch = &repository
+        .diff(b, View::PullRequest, &cancel)
+        .unwrap()
+        .comparisons[0]
+        .patch;
+    assert!(patch.contains("+updated"));
+
+    // A file's pull request version is read from the head commit, not the working tree.
+    let committed = b.committed.as_ref().unwrap();
+    let document = repository
+        .committed_text(&committed.head, &b.path, &cancel)
+        .unwrap();
+    assert_eq!(document.text, "updated\n");
+    assert!(document.path.ends_with('b'));
+    write(root, "b", "working tree\n");
+    assert_eq!(
+        repository
+            .committed_text(&committed.head, &b.path, &cancel)
+            .unwrap()
+            .text,
+        "updated\n"
+    );
+    for bad in ["HEAD", "pr", &"z".repeat(40)] {
+        assert!(repository.committed_text(bad, &b.path, &cancel).is_err());
+    }
+    let missing = fastdiff_core::GitPath(b"nope".to_vec());
+    assert!(
+        repository
+            .committed_text(&committed.head, &missing, &cancel)
+            .is_err()
+    );
+    let outside = fastdiff_core::GitPath(b"../a".to_vec());
+    assert!(
+        repository
+            .committed_text(&committed.head, &outside, &cancel)
+            .is_err()
+    );
+
+    // What Git returns for paths that are not plain files of the commit.
+    git(root, &["checkout", "-q", "-b", "odd-paths"]);
+    write(root, "dir/inner", "inner\n");
+    write(root, "a:b", "colon\n");
+    write(root, "x^", "caret\n");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("a:b", root.join("link")).unwrap();
+    commit(root);
+    let odd = git_text(root, &["rev-parse", "HEAD"]);
+    let read = |name: &str| {
+        let path = fastdiff_core::GitPath(name.as_bytes().to_vec());
+        repository
+            .committed_text(&odd, &path, &cancel)
+            .map(|document| document.text)
+            .map_err(|error| error.to_string())
+    };
+    // A tree is not a file, with or without a trailing slash.
+    assert!(read("dir").unwrap_err().contains("bad file"));
+    assert!(read("dir/").is_err());
+    // Revision syntax characters in a name are part of the name, not an operator.
+    assert_eq!(read("x^").unwrap(), "caret\n");
+    assert_eq!(read("a:b").unwrap(), "colon\n");
+    assert!(read("missing^").is_err());
+    // A symlink reads as the text of its target path.
+    #[cfg(unix)]
+    assert_eq!(read("link").unwrap(), "a:b");
+}
+
+#[test]
+fn pull_request_failures_are_notices_or_clear_errors() {
+    let (dir, _bare) = pull_request_fixture();
+    let repository = Repository::discover(dir.path()).unwrap();
+    let cancel = CancelToken::default();
+    let missing = PullRequestSpec {
+        repository: None,
+        number: 2,
+    };
+    let status = repository.pull_request(&missing, &cancel).unwrap();
+    assert!(status.files.is_empty());
+    assert!(status.notice.unwrap().contains("#2 unavailable"));
+    assert_eq!(status.info.number, 2);
+
+    let foreign =
+        PullRequestSpec::from_link("https://github.com/someone/else/pull/3/files").unwrap();
+    let Err(Error::PullRequest(message)) = repository.pull_request(&foreign, &cancel) else {
+        panic!("a link to an unknown repository must fail");
+    };
+    assert!(message.contains("someone/else"));
+
+    git(dir.path(), &["remote", "rename", "origin", "elsewhere"]);
+    let Err(Error::PullRequest(message)) = repository.pull_request(&missing, &cancel) else {
+        panic!("--pr without origin must fail");
+    };
+    assert!(message.contains("origin"));
+}
+
 fn picture(fill: u8, length: usize) -> Vec<u8> {
     let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0".to_vec();
     bytes.resize(length, fill);
@@ -1827,4 +2023,34 @@ fn image_comparisons_name_both_sides_and_read_them_back_within_limits() {
         bytes_of(&repository, &sides.after).unwrap().len(),
         10 * 1024 * 1024
     );
+}
+
+#[test]
+fn pull_request_pictures_show_both_sides() {
+    let (dir, _bare) = pull_request_fixture();
+    let root = dir.path();
+    let (v1, v2) = (picture(1, 64), picture(2, 80));
+    git(root, &["checkout", "main"]);
+    fs::write(root.join("logo.png"), &v1).unwrap();
+    commit(root);
+    git(root, &["push", "origin", "main"]);
+    git(root, &["checkout", "-b", "picture"]);
+    fs::write(root.join("logo.png"), &v2).unwrap();
+    commit(root);
+    git(root, &["push", "origin", "picture:refs/pull/7/head"]);
+    git(root, &["checkout", "main"]);
+    let repository = Repository::discover(root).unwrap();
+    let cancel = CancelToken::default();
+    let spec = PullRequestSpec {
+        repository: None,
+        number: 7,
+    };
+    let status = repository.pull_request(&spec, &cancel).unwrap();
+    assert_eq!(status.files.len(), 1);
+    let document = repository
+        .diff(&status.files[0], View::PullRequest, &cancel)
+        .unwrap();
+    let sides = image_sides(&document.comparisons[0]);
+    assert_eq!(bytes_of(&repository, &sides.before).unwrap(), v1);
+    assert_eq!(bytes_of(&repository, &sides.after).unwrap(), v2);
 }

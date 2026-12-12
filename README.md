@@ -60,7 +60,7 @@ fastdiff has native windows on Windows, macOS, and Linux. macOS requires Apple S
 - **Files and local history.** Open searchable text files, preview Markdown, and inspect the local HEAD reflog.
 - **A viewer alongside your agent.** The native app stays open independently; `dff` returns after the window accepts the request. A shared [skill](skills/fastdiff/SKILL.md) lets agents with a shell open it too.
 
-Review stays offline and leaves your source files and Git state unchanged. For recorded timings and their limits, see [performance results and measurement methods](docs/performance.md).
+Review stays offline, except when you open a pull request, and leaves your source files and branches unchanged. For recorded timings and their limits, see [performance results and measurement methods](docs/performance.md).
 
 ## Use
 
@@ -69,6 +69,8 @@ dff                      # review the current repository
 dff /path/to/repository  # open another repository in a tab
 dff . --view staged      # review staged changes
 dff notes.txt            # read a text file
+dff --pr 123             # review a GitHub pull request of remote origin
+dff https://github.com/owner/repo/pull/123  # or by link
 ```
 
 The default **All** view lists each path once and labels its Unpushed, Staged, and Unstaged comparisons separately. Changed images (PNG, JPEG, GIF, WebP, BMP, ICO) show Before and After pictures, and `fastdiff logo.png` opens a picture. Other binary files, conflicts, and oversized changes show an explanation when a text diff cannot be displayed. Full controls and limits are in the [usage guide](docs/usage.md).

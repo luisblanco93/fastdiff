@@ -12,8 +12,22 @@ pub(crate) use model::TreeModel;
 use model::{NodeIdentity, TreeRow};
 #[cfg(test)]
 use paint::status_badge;
-pub(crate) use paint::{document_icon, folder_icon};
+pub(crate) use paint::{
+    PullRequestGlyph, document_icon, folder_icon, pull_request_icon, pull_request_state_icon,
+};
 use paint::{row_button, search_field};
+
+/// What the tree shows: the repository root, its changed files, the selected one, and whether
+/// the theme's icons are used.
+#[derive(Clone, Copy)]
+pub struct TreeView<'a> {
+    pub root: &'a str,
+    pub files: &'a [FileChange],
+    pub selected: Option<&'a GitPath>,
+    pub theme: bool,
+}
+
+pub(crate) type RowMenu<'a> = dyn FnMut(&mut Ui, &FileChange) + 'a;
 
 const ROW_HEIGHT: f32 = 24.0;
 
@@ -112,6 +126,29 @@ impl FileTree {
         selected: Option<&GitPath>,
         theme: bool,
     ) -> Option<usize> {
+        let view = TreeView {
+            root,
+            files,
+            selected,
+            theme,
+        };
+        self.show_with_menu(ui, view, filter, None)
+    }
+
+    /// Like `show`, with a context menu on each file row that `menu` fills in for that file.
+    pub fn show_with_menu(
+        &mut self,
+        ui: &mut Ui,
+        view: TreeView,
+        filter: &mut String,
+        mut menu: Option<&mut RowMenu>,
+    ) -> Option<usize> {
+        let TreeView {
+            root,
+            files,
+            selected,
+            theme,
+        } = view;
         search_field(ui, filter);
         self.rows(filter);
         let mut choice = self.keyboard(ui, filter);
@@ -144,6 +181,9 @@ impl FileTree {
                 let file = row.file.and_then(|index| files.get(index));
                 let selected = file.is_some_and(|file| Some(&file.path) == selected);
                 let response = row_button(ui, &row, file, selected, expanded, theme);
+                if let (Some(menu), Some(file)) = (menu.as_deref_mut(), file) {
+                    response.context_menu(|ui| menu(ui, file));
+                }
                 #[cfg(test)]
                 {
                     self.rendered_rows += 1;

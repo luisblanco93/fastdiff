@@ -29,6 +29,10 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ),
     ("F1 / Escape", "Open / close Help"),
     ("F5", "Refresh"),
+    (
+        "Ctrl+V",
+        "Open a copied pull request link (outside text fields)",
+    ),
     ("Ctrl+5", "Expand / collapse Reflog panel"),
     ("Alt+Up / Alt+Down", "Previous / next file"),
     ("Ctrl+Up / Ctrl+Down", "Previous / next hunk"),
@@ -112,6 +116,7 @@ impl Fastdiff {
             }
             return;
         }
+        self.open_pasted_pull_request(context);
         let Some(tab) = self.tabs.get_mut(self.selected_tab) else {
             return;
         };
@@ -121,11 +126,7 @@ impl Fastdiff {
         if consume(context, Modifiers::NONE, Key::F5) {
             tab.refresh();
         }
-        let text_focus = context.memory(|memory| {
-            memory.focused().is_some_and(|id| {
-                id == egui::Id::new("filename-filter") || id == egui::Id::new("diff-search")
-            })
-        });
+        let text_focus = super::open_pull_request::text_field_focused(context);
         if !text_focus {
             for (key, view) in [
                 (Key::Num1, View::All),

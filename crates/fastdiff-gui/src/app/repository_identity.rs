@@ -60,6 +60,7 @@ mod tests {
             wsl: None,
             theme: false,
             color_theme: None,
+            pull_request: None,
         }
     }
 
@@ -150,6 +151,7 @@ mod tests {
             help_open: false,
             fallback_fonts: Default::default(),
             appearance: Default::default(),
+            open_pull_request: Default::default(),
             retired_workers: Vec::new(),
         };
         assert_eq!(viewer.matching_tab(&forwarded, true), Some(0));

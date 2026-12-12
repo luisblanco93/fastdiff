@@ -169,7 +169,9 @@ A neutral gray chrome frame around a cool-slate code surface, with desaturated m
 - **Lime** (#58EA51): Reflog branch names, only with `--theme`.
 
 ### Named Rules
-**The Diff-Only Hue Rule.** Saturated hue belongs to diff rows, badges, and syntax. Chrome stays neutral gray so change is the loudest thing on screen.
+**The Diff-Only Hue Rule.** Saturated hue belongs to diff rows, badges, and syntax (and the pull request state pill). Chrome stays neutral gray so change is the loudest thing on screen.
+
+**The Pull Request State Exception.** The pull request state is a filled pill in GitHub's state colors (green open, purple merged, red closed, gray draft), with a white glyph and a white word. This is a deliberate, user-chosen exception to the Diff-Only Hue Rule: the pill is the only filled color in the window chrome, and the hue appears nowhere else in it. White on each fill meets 4.5:1 in every theme.
 
 **The One Selection Blue Rule.** In the Default theme, source selection and search matches share Tide Blue. A second highlight color never competes with it. Other themes keep selection and search match as two slots, because one shared color would turn selections orange or yellow.
 
@@ -177,7 +179,7 @@ A neutral gray chrome frame around a cool-slate code surface, with desaturated m
 
 Every theme fills the same slots: window chrome (panel, window, border, text, input, controls, selection, accent), code (surface, text, gutter, addition, deletion, search match, selection, six syntax colors), and status (modified, untracked, conflict, error, warning, reflog). The Default theme keeps its original values; Dark Modern, One Dark Pro, Dracula, Catppuccin Mocha, and GitHub Light take the official colors, with diff backgrounds blended from the official translucent fills over each theme's editor background.
 
-**The Readability Over Fidelity Rule.** A contrast test enforces 4.5:1 for text and syntax over context, addition, and deletion rows (3:1 for the gutter and for syntax over matches and selections) and 4.5:1 for messages and badges over the panel. A failing color moves lighter in a dark theme and darker in a light one, keeping its hue, and its source comment names the official value.
+**The Readability Over Fidelity Rule.** A contrast test enforces 4.5:1 for text and syntax over context, addition, and deletion rows (3:1 for the gutter and for syntax over matches and selections) and 4.5:1 for messages and badges over the panel, and for the white label of the pull request state pill over its fill. A failing color moves lighter in a dark theme and darker in a light one, keeping its hue, and its source comment names the official value.
 
 ## Typography
 
@@ -207,7 +209,7 @@ A single-window shell: tab strip (tabs left, window-wide UI scale and Help right
 - **Diff:** both panes share one vertical scroll position; each pane scrolls long lines horizontally with a fixed 64px gutter. Below 640px of diff width side-by-side becomes unified; it returns at 680px.
 - **Context folding:** unchanged runs longer than 8 lines collapse to 3 lines at each edge plus a fold row.
 - **Toolbar rows:** one row from 480px of width; below that, search on the first row and the Git views on the second. A tab opened for one file has no Git views. egui cannot wrap widget groups, so the break is an explicit threshold.
-- **Path row:** above the content, the selected path (truncated) at the left, Side by side | Unified (not in a tab opened for one file), Preview (Markdown only) | Source, and Copy at the right. Below 360px of panel width the layout choice moves to a second row. It is always shown.
+- **Path row:** above the content, the selected path (truncated, monospace) at the left, Side by side | Unified (not in a tab opened for one file), Preview (Markdown only) | Source at the right. A pull request tab has no Source. Below 360px of panel width the layout choice moves to a second row. It is always shown. There is no Copy button: right-clicking the path, or a file in the tree, opens a context menu with Copy path and, for the shown file, Copy comparison / Copy patch / Copy source (hover text on the path: "Right-click to copy"). Keyboard copy shortcuts are unchanged.
 - **Density:** compact by default; controls are reflowed, never hidden.
 
 ## Elevation & Depth
@@ -219,7 +221,7 @@ Flat by default. Depth comes from 1px hairlines between regions and from tonal f
 
 ## Shapes
 
-Near-square. Controls and focus rings use a 2px radius, tree rows 3px, window and menus 6px. Tabs round only their top corners (4px) and sit on a 2px underline when active. Icons are drawn as simple outlines (folder, document, disclosure triangle, branch glyph in the status bar only); with `--theme` they become bundled Material icons.
+Near-square. Controls and focus rings use a 2px radius, tree rows 3px, window and menus 6px. Tabs round only their top corners (4px) and sit on a 2px underline when active. Icons are drawn as simple outlines (folder, document, pull request, plus, disclosure triangle, branch glyph in the status bar only); with `--theme` they become bundled Material icons.
 
 ## Components
 
@@ -227,16 +229,18 @@ Compact and utilitarian: small, unadorned, every state legible.
 
 ### Tabs
 - **Shape:** top corners 4px, flat bottom, 24px label height with 8×4px padding.
-- **Identity:** an 11px drawn icon before the name: folder for a repository, document for a file. Tabs never show the branch (names can be very long); the branch stays in the status bar.
+- **Identity:** an 11px drawn icon before the name: folder for a repository, document for a file, pull request glyph (two branch dots joined on the left, a third on the right with a bent line and arrowhead) for a pull request, named `#123` with the title when known (the glyph already says it is a pull request); its hover text is `Pull request #123: title`. Tabs never show the branch (names can be very long); the branch stays in the status bar.
 - **Default:** transparent, Chrome Text label, truncated between 48px and 180px. Tabs with the same name add as many parent folders as it takes to tell them apart, in small weak text capped at 140px.
 - **Active:** Chrome Control fill, Chrome Strong label, Chrome Focus icon, 2px Chrome Focus underline.
 - **Close:** a drawn ✕ inside a 24px target, always present; weak on inactive tabs until hovered, then brightens. Focus draws a 2px-radius ring.
+- **Open a pull request (+):** a 24px target with a drawn plus after the last tab. Weak until hovered, focused, or open; it opens a small popover under it with one text field ("Paste a pull request link or number"), an inline error in the error color, and a weak line naming the repository it fetches into. Enter submits; Esc or a click outside closes. The popover is a floating element, so it may carry egui's popup shadow.
 - **Window controls:** UI −, zoom percentage, UI +, and Help sit at the right end of the tab row.
 
 ### Toolbar buttons
-- **Shape:** 2px radius. Plain buttons (Copy, search arrows) have a Chrome Control fill; the Git view, layout and Preview / Source choices are frameless until selected.
+- **Shape:** 2px radius. Plain buttons (the search arrows) have a Chrome Control fill; the Git view, layout and Preview / Source choices are frameless until selected.
 - **Selected (All / Unstaged / Staged / Unpushed / Side by side / Unified / Preview / Source):** Chrome Selection fill with Chrome Focus label. While the file is shown without its diff, Preview or Source is selected and no Git view or layout is; a click on either layout returns to the diff.
 - **Disabled:** dimmed; Preview and Source are disabled for a deleted file.
+- **Pull request button:** in a pull request tab, one selected-style button ("PR #123" with the pull request glyph) stands where the Git view buttons are, because a pull request has one view. The toolbar reads search, then this button. It has no action, a focus ring, and the hover text "Pull request #123".
 - **Search arrows:** Previous / Next match, 20px, drawn as up/down chevrons (egui's default fonts have no arrow glyphs) and flush against the search field with a 1px gap.
 - **Small buttons:** UI − / UI +, Help use egui's small style (about 15px high).
 
@@ -260,8 +264,12 @@ Compact and utilitarian: small, unadorned, every state legible.
 - **Style:** egui text edit; the toolbar search is 150px wide, the filename filter fills the sidebar width with a drawn magnifier.
 - **Focus:** Chrome Focus ring.
 
+### Pull request header
+- **Rows:** two 24px rows above the path row, flat, closed by a hairline. First: glyph, `#123` (weak), the state pill, then the title (strong, truncated, full text on hover), so the state sits right after the number and the title takes the rest. Second, one truncating line: `octo wants to merge fix into main` (merged: `octo merged fix into main`; closed: `octo wanted to merge fix into main`; without an author, `fix into main`). The author and connecting words are weak, the branch names use the normal text color; the UI font has no arrow glyphs, so it uses words.
+- **State pill:** 20px tall, fully rounded (radius 10px), filled with the state color, 8px side padding, an 11px white glyph and the state word in white 4px apart. Open green, merged purple, closed red, draft gray (dark fills: #238636, #8957E5, #DA3633, #6E7681; light fills: #1F883D, #8250DF, #CF222E, #59636E). Glyphs are drawn like the pull request icon: open is the plain icon, merged joins the right dot to the left line with a curve, closed ends the right line in a cross, draft dashes the right line. A contrast test enforces white on each fill at 4.5:1 in every theme.
+
 ### Status bar
-- **Style:** small text; branch glyph and name (max 360px or half the window), spinner while loading, changed-file count and root, key hints only at 900px or wider.
+- **Style:** small text; branch glyph and name (max 360px or half the window), or the pull request glyph and source branch in a pull request tab, spinner while loading, changed-file count and root, key hints only at 900px or wider.
 
 ## Do's and Don'ts
 

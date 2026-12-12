@@ -21,6 +21,10 @@ impl ReviewTab {
     /// The request that opens `link`, a local link in the Markdown file shown by this tab, as a
     /// document tab. `None` when the link names no file or the tab shows no file.
     pub(super) fn link_request(&self, link: &str) -> Option<OpenRequest> {
+        // The preview shows the pull request's version; the working tree is not what it links to.
+        if self.is_pull_request() {
+            return None;
+        }
         let style = self.path_style();
         let root = self.has_repository.then_some(self.root.as_str());
         let document = if self.request.target == OpenTarget::Document {
@@ -38,6 +42,7 @@ impl ReviewTab {
             wsl: self.request.wsl.clone(),
             theme: false,
             color_theme: None,
+            pull_request: None,
         };
         request.validate().ok().map(|()| request)
     }
@@ -90,7 +95,11 @@ impl ReviewTab {
     }
 
     pub(super) fn toggle_markdown(&mut self) {
-        if self.markdown_selectable() {
+        if self.is_pull_request() {
+            if self.document_mode || self.pull_request_preview_offered() {
+                self.press_pull_request_preview();
+            }
+        } else if self.markdown_selectable() {
             self.open_markdown_rendered();
         } else if self.markdown_eligible() {
             self.markdown.set_source(!self.markdown.is_source());
@@ -100,6 +109,13 @@ impl ReviewTab {
     /// **Preview** (Markdown only) and **Source** for the file of this tab. A tab opened for
     /// one file that is not Markdown has only one way to show it, so it gets no buttons.
     pub(super) fn file_buttons(&mut self, ui: &mut egui::Ui) {
+        if self.is_pull_request() {
+            // The working tree does not hold the pull request's version, so there is no Source.
+            if self.pull_request_preview_offered() {
+                self.pull_request_preview_button(ui);
+            }
+            return;
+        }
         let markdown = self.shows_markdown_file();
         let selected = self.has_git_views() && self.selected.is_some();
         if !markdown && !selected {
@@ -130,7 +146,7 @@ impl ReviewTab {
         }
     }
 
-    fn markdown_hover() -> String {
+    pub(super) fn markdown_hover() -> String {
         shortcuts::binding_label("Markdown preview (Ctrl+Shift+V)")
     }
 }

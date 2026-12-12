@@ -1,8 +1,8 @@
 use crate::{Error, OpenTarget, PROTOCOL_VERSION, Result, read_frame, write_frame};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use fastdiff_core::{
-    CancelToken, DiffDocument, FileChange, GitPath, ImageSource, ReflogList, ReflogRequest,
-    Repository, TextDocument, View,
+    CancelToken, DiffDocument, FileChange, GitPath, ImageSource, PullRequestSpec,
+    PullRequestStatus, ReflogList, ReflogRequest, Repository, TextDocument, View,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -27,15 +27,38 @@ pub struct RequestEnvelope {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HelperRequest {
     Hello,
-    Status { view: View },
+    Status {
+        view: View,
+    },
+    PullRequest {
+        spec: PullRequestSpec,
+    },
     CurrentBranch,
-    Reflog { request: ReflogRequest },
+    Reflog {
+        request: ReflogRequest,
+    },
     ReflogSnapshot,
-    Document { path: String },
-    DocumentExists { path: GitPath },
-    Image { source: ImageSource },
-    Diff { change: FileChange, view: View },
-    Cancel { request_id: u64 },
+    Document {
+        path: String,
+    },
+    /// A file as stored in a commit, named by its full object ID.
+    CommittedDocument {
+        commit: String,
+        path: GitPath,
+    },
+    DocumentExists {
+        path: GitPath,
+    },
+    Image {
+        source: ImageSource,
+    },
+    Diff {
+        change: FileChange,
+        view: View,
+    },
+    Cancel {
+        request_id: u64,
+    },
     Shutdown,
 }
 
@@ -66,6 +89,9 @@ pub enum HelperResponse {
     Status {
         files: Vec<FileChange>,
         notice: Option<String>,
+    },
+    PullRequest {
+        status: PullRequestStatus,
     },
     Document {
         document: TextDocument,
@@ -393,6 +419,12 @@ fn execute(
         HelperRequest::Status { view } => repository
             .status_with_notice(view, token)
             .map(|(files, notice)| HelperResponse::Status { files, notice }),
+        HelperRequest::PullRequest { spec } => repository
+            .pull_request(&spec, token)
+            .map(|status| HelperResponse::PullRequest { status }),
+        HelperRequest::CommittedDocument { commit, path } => repository
+            .committed_text(&commit, &path, token)
+            .map(|document| HelperResponse::Document { document }),
         HelperRequest::Diff { change, view } => repository
             .diff(&change, view, token)
             .map(|document| HelperResponse::Diff { document }),

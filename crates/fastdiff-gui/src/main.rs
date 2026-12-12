@@ -47,6 +47,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         wsl: None,
         theme: false,
         color_theme: None,
+        pull_request: None,
     });
     let server = match IpcServer::bind()? {
         Some(server) => server,

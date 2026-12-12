@@ -68,7 +68,7 @@ pub(crate) fn read_regular_file(
 }
 
 /// Takes the buffer so the ordinary UTF-8 case becomes the string without a copy.
-fn decode_document(mut bytes: Vec<u8>) -> Result<String> {
+pub(crate) fn decode_document(mut bytes: Vec<u8>) -> Result<String> {
     if bytes.len() > MAX_SOURCE_BYTES {
         return Err(Error::Document(
             "Document exceeds the 10 MiB loading limit".into(),

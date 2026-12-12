@@ -17,6 +17,7 @@ fn request() -> OpenRequest {
         wsl: None,
         theme: false,
         color_theme: None,
+        pull_request: None,
     }
 }
 fn private_directory() -> tempfile::TempDir {

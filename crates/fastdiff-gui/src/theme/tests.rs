@@ -104,6 +104,21 @@ fn every_theme_meets_the_contrast_thresholds() {
         ] {
             check(theme, &format!("{name} on panel"), color, panel, 4.5);
         }
+        let states = theme.pull_request_state();
+        for (name, color) in [
+            ("open", states.open),
+            ("merged", states.merged),
+            ("closed", states.closed),
+            ("draft", states.draft),
+        ] {
+            check(
+                theme,
+                &format!("white on {name} state fill"),
+                PullRequestStateColors::ON_FILL,
+                color,
+                4.5,
+            );
+        }
         check(theme, "accent on panel", theme.accent(), panel, 3.0);
         check(
             theme,

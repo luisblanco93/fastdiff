@@ -1,6 +1,7 @@
 use crate::{
     CancelToken, CommittedComparison, Comparison, DiffDocument, Error, FileChange, GitPath,
-    MAX_DIFF_ROWS, MAX_PATCH_BYTES, MAX_SOURCE_BYTES, ReflogEntry, Result, View,
+    MAX_DIFF_ROWS, MAX_PATCH_BYTES, MAX_SOURCE_BYTES, ReflogEntry, Result, TextDocument, View,
+    document::decode_document,
     image::{AfterSide, MAX_IMAGE_COMPARE_BYTES, attach, is_image_change},
     patch,
     process::{GitOutput, checked, git_command, join_scoped, run},
@@ -16,6 +17,7 @@ use std::{
 };
 
 mod image;
+mod pull_request;
 mod reflog;
 mod reflog_snapshot;
 mod unpushed;
@@ -129,6 +131,10 @@ impl Repository {
         view: View,
         cancel: &CancelToken,
     ) -> Result<(Vec<FileChange>, Option<String>)> {
+        // A pull request has its own status, `pull_request`; it has no working tree changes.
+        if view == View::PullRequest {
+            return Ok((Vec::new(), None));
+        }
         let mut metadata = ReviewMetadata::default();
         let (committed, notice) = if matches!(view, View::All | View::Unpushed) {
             self.unpushed(view, &mut metadata, cancel)?
@@ -164,7 +170,9 @@ impl Repository {
         if let Some(old) = &change.old_path {
             old.relative_path()?;
         }
-        if view != View::Unpushed && (change.staged || change.unstaged) {
+        // Unpushed and pull request files are committed comparisons only.
+        let committed_only = matches!(view, View::Unpushed | View::PullRequest);
+        if !committed_only && (change.staged || change.unstaged) {
             self.validate_path(&change.path)?;
             if let Some(old) = &change.old_path {
                 self.validate_path(old)?;
@@ -174,12 +182,17 @@ impl Repository {
             filter_overrides: self.cached_filter_overrides(),
         };
         let mut comparisons = Vec::new();
-        if matches!(view, View::All | View::Unpushed)
+        if matches!(view, View::All | View::Unpushed | View::PullRequest)
             && let Some(committed) = &change.committed
         {
-            comparisons.push(self.committed_comparison(committed, &mut metadata, cancel)?);
+            let label = if view == View::PullRequest {
+                "Pull request"
+            } else {
+                "Unpushed"
+            };
+            comparisons.push(self.committed_comparison(committed, label, &mut metadata, cancel)?);
         }
-        if change.conflict && view != View::Unpushed {
+        if change.conflict && !committed_only {
             comparisons.push(patch::summary(
                 "Conflict",
                 "Merge conflict: resolve the index conflict before a normal comparison is available.",
@@ -320,6 +333,7 @@ impl Repository {
     fn committed_comparison(
         &self,
         committed: &CommittedComparison,
+        label: &str,
         metadata: &mut ReviewMetadata,
         cancel: &CancelToken,
     ) -> Result<Comparison> {
@@ -377,21 +391,21 @@ impl Repository {
         );
         if oversized? {
             return Ok(patch::summary(
-                "Unpushed",
+                label,
                 "File exceeds the 10 MiB automatic text loading limit.",
             ));
         }
         let bytes = match patch? {
             Err(Error::OutputLimit) => {
                 return Ok(patch::summary(
-                    "Unpushed",
+                    label,
                     "Patch exceeds the 2 MiB automatic preview limit.",
                 ));
             }
             result => checked(result?)?,
         };
         let mut comparison = patch::parse(
-            "Unpushed",
+            label,
             String::from_utf8_lossy(&bytes).into_owned(),
             MAX_DIFF_ROWS,
         );
@@ -670,6 +684,37 @@ impl Repository {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// The text of `path` as stored in `commit`, decoded like a working-tree document. The
+    /// commit must be a full object ID, never revision syntax, because it crosses the helper
+    /// boundary.
+    pub fn committed_text(
+        &self,
+        commit: &str,
+        path: &GitPath,
+        cancel: &CancelToken,
+    ) -> Result<TextDocument> {
+        validate_commit_id(commit)?;
+        let relative = path.relative_path()?;
+        let spec = GitPath([format!("{commit}:").as_bytes(), path.0.as_slice()].concat())
+            .to_path_buf()?
+            .into_os_string();
+        let mut command = git_command(&self.root);
+        command.args(["cat-file", "blob"]).arg(spec);
+        let output = match run(command, MAX_SOURCE_BYTES, cancel) {
+            Err(Error::OutputLimit) => {
+                return Err(Error::Document(
+                    "Document exceeds the 10 MiB loading limit".into(),
+                ));
+            }
+            output => output?,
+        };
+        let bytes = checked(output)?;
+        Ok(TextDocument {
+            path: self.root.join(relative).to_string_lossy().into_owned(),
+            text: decode_document(bytes)?,
+        })
     }
 
     fn blob_size(

@@ -4,8 +4,8 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use fastdiff_core::{
-    CancelToken, DiffDocument, FileChange, GitPath, ImageSource, ReflogList, ReflogRequest,
-    Repository, TextDocument, View,
+    CancelToken, DiffDocument, FileChange, GitPath, ImageSource, PullRequestSpec,
+    PullRequestStatus, ReflogList, ReflogRequest, Repository, TextDocument, View,
 };
 use std::{
     io::Write,
@@ -19,6 +19,9 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+/// A pull request fetch crosses the network, so it may take longer than local Git work.
+const PULL_REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// The bytes of one image. `path` is the canonical path, set only for a `File` source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,6 +167,29 @@ impl Backend {
             }
         }
     }
+    /// A file as stored in `commit`, for the head version of a pull request file.
+    pub fn committed_document(
+        &self,
+        commit: &str,
+        path: &GitPath,
+        cancel: &CancelToken,
+    ) -> Result<TextDocument> {
+        match self {
+            Self::Local { repository, .. }
+            | Self::Document {
+                repository: Some(repository),
+                ..
+            } => repository
+                .committed_text(commit, path, cancel)
+                .map_err(|error| Error::Backend(error.to_string())),
+            Self::Wsl(client) => client.committed_document(commit, path, cancel),
+            Self::Document {
+                repository: None, ..
+            } => Err(Error::Backend(
+                "Document is outside a Git repository".into(),
+            )),
+        }
+    }
     /// Read one picture where the repository lives. A `File` source needs no repository.
     pub fn image(&self, source: &ImageSource, cancel: &CancelToken) -> Result<ImageData> {
         let backend_error = |error: fastdiff_core::Error| Error::Backend(error.to_string());
@@ -256,6 +282,28 @@ impl Backend {
             Self::Document {
                 repository: None, ..
             } => Ok((Vec::new(), None)),
+        }
+    }
+    /// Fetches the pull request and lists its changed files; this is the only network access.
+    pub fn pull_request(
+        &self,
+        spec: &PullRequestSpec,
+        cancel: &CancelToken,
+    ) -> Result<PullRequestStatus> {
+        match self {
+            Self::Local { repository, .. }
+            | Self::Document {
+                repository: Some(repository),
+                ..
+            } => repository
+                .pull_request(spec, cancel)
+                .map_err(|error| Error::Backend(error.to_string())),
+            Self::Wsl(client) => client.pull_request(spec, cancel),
+            Self::Document {
+                repository: None, ..
+            } => Err(Error::Backend(
+                "Document is outside a Git repository".into(),
+            )),
         }
     }
     pub fn diff(
@@ -480,6 +528,24 @@ impl HelperClient {
             response => Err(self.unexpected(response)),
         }
     }
+    pub fn pull_request(
+        &self,
+        spec: &PullRequestSpec,
+        cancel: &CancelToken,
+    ) -> Result<PullRequestStatus> {
+        let request = HelperRequest::PullRequest { spec: spec.clone() };
+        let mut process = self.inner.lock().map_err(|poisoned| {
+            poisoned.into_inner().terminate();
+            Error::Protocol("Helper client lock poisoned".into())
+        })?;
+        match process.request_with_timeout(request, cancel, PULL_REQUEST_TIMEOUT)? {
+            HelperResponse::PullRequest { status } => Ok(status),
+            response => {
+                drop(process);
+                Err(self.unexpected(response))
+            }
+        }
+    }
     pub fn diff(
         &self,
         change: &FileChange,
@@ -499,6 +565,21 @@ impl HelperClient {
     }
     pub fn document(&self, path: &str, cancel: &CancelToken) -> Result<TextDocument> {
         match self.request(HelperRequest::Document { path: path.into() }, cancel)? {
+            HelperResponse::Document { document } => Ok(document),
+            response => Err(self.unexpected(response)),
+        }
+    }
+    pub fn committed_document(
+        &self,
+        commit: &str,
+        path: &GitPath,
+        cancel: &CancelToken,
+    ) -> Result<TextDocument> {
+        let request = HelperRequest::CommittedDocument {
+            commit: commit.into(),
+            path: path.clone(),
+        };
+        match self.request(request, cancel)? {
             HelperResponse::Document { document } => Ok(document),
             response => Err(self.unexpected(response)),
         }

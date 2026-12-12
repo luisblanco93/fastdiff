@@ -4,6 +4,8 @@ use super::{Fastdiff, ReviewTab, theme_menu};
 use fastdiff_cli::OpenTarget;
 
 const TAB_ROW_HEIGHT: f32 = 32.0;
+/// The + button after the tabs.
+const PLUS_BUTTON_WIDTH: f32 = 24.0;
 /// Thickness of the tab strip's scroll bar. It sits in its own band under the tabs.
 pub(super) const TAB_SCROLL_BAR_WIDTH: f32 = 4.0;
 /// Space between the tabs and the scroll bar.
@@ -19,12 +21,20 @@ const TAB_DRAG_EDGE_ZONE: f32 = 24.0;
 /// Points the strip scrolls per frame while a dragged tab waits in the edge zone.
 const TAB_DRAG_EDGE_SCROLL_STEP: f32 = 8.0;
 
+/// What a tab shows, which decides its icon.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TabKind {
+    Repository,
+    Document,
+    PullRequest,
+}
+
 struct TabView<'a> {
     title: &'a str,
     name: &'a str,
     folder: Option<&'a str>,
     selected: bool,
-    is_document: bool,
+    kind: TabKind,
     reveal: bool,
 }
 
@@ -38,6 +48,89 @@ struct TabHandle {
     rect: egui::Rect,
     painted: egui::Rect,
     dragging: bool,
+}
+
+/// What the strip collects while it lays the tabs out.
+#[derive(Default)]
+struct StripState {
+    close: Option<usize>,
+    drag: StripDrag,
+    /// Where the selected tab's width is remembered, and its width this pass.
+    selected: Option<(egui::Id, f32)>,
+}
+
+impl StripState {
+    /// Whether the selected tab's width differs from the one remembered, then remembers it. Only
+    /// a pass that is kept calls this, so a discarded pass sees the same growth again.
+    fn selected_grew(&self, ui: &egui::Ui) -> bool {
+        let Some((key, width)) = self.selected else {
+            return false;
+        };
+        let previous = ui.data(|data| data.get_temp::<f32>(key));
+        ui.data_mut(|data| data.insert_temp(key, width));
+        previous.is_some_and(|previous| (previous - width).abs() > 0.5)
+    }
+}
+
+/// Stores what the next pass needs: the selection, and whether to reveal the tab once more.
+fn remember_reveal(ui: &egui::Ui, selection: TabSelection, reveal_next: bool) {
+    ui.data_mut(|data| {
+        data.insert_temp(selection_id(ui), selection);
+        data.insert_temp(reveal_again_id(ui), reveal_next);
+    });
+    if reveal_next {
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The names the strip shows, worked out once per pass.
+struct TabNames<'a> {
+    titles: Vec<&'a str>,
+    labels: Vec<Option<String>>,
+    hovers: Vec<Option<String>>,
+    suffixes: Vec<Option<String>>,
+}
+
+impl<'a> TabNames<'a> {
+    fn of(tabs: &'a [ReviewTab]) -> Self {
+        let titles = tab_titles(tabs);
+        // A pull request tab is named after the pull request, not its repository folder.
+        let labels: Vec<Option<String>> = tabs.iter().map(ReviewTab::pull_request_label).collect();
+        let hovers = tabs.iter().map(ReviewTab::pull_request_hover).collect();
+        let keys: Vec<String> = titles
+            .iter()
+            .zip(&labels)
+            .map(|(title, label)| match label {
+                Some(label) => label.replace(['/', '\\'], "\u{2215}"),
+                None => (*title).to_owned(),
+            })
+            .collect();
+        let suffixes = tab_suffixes(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+        Self {
+            titles,
+            labels,
+            hovers,
+            suffixes,
+        }
+    }
+
+    fn view(&self, index: usize, tab: &ReviewTab, selected: bool, reveal: bool) -> TabView<'_> {
+        let title = self.titles[index];
+        TabView {
+            title: self.hovers[index].as_deref().unwrap_or(title),
+            name: self.labels[index].as_deref().unwrap_or(tab_name(title)),
+            folder: self.suffixes[index].as_deref(),
+            selected,
+            kind: if tab.is_pull_request() {
+                TabKind::PullRequest
+            } else if tab.request.target == OpenTarget::Document {
+                TabKind::Document
+            } else {
+                TabKind::Repository
+            },
+            reveal: selected && reveal,
+        }
+    }
 }
 
 /// The tabs' slots as laid out this pass, and the one being dragged with where it is painted.
@@ -153,11 +246,14 @@ pub(super) fn tab_suffixes(titles: &[&str]) -> Vec<Option<String>> {
 impl Fastdiff {
     pub(super) fn tab_bar(&mut self, ui: &mut egui::Ui) {
         let selection = self.selection();
-        let reveal_selected = reveal_selected(ui, selection);
-        let titles = tab_titles(&self.tabs);
-        let suffixes = tab_suffixes(&titles);
-        let mut close = None;
-        let mut drag = StripDrag::default();
+        let selection_changed = reveal_selected(ui, selection);
+        // The pass after a change reveals again: the strip clamps a scroll to the width it had
+        // the pass before, so a tab that just grew or arrived is only half in view the first time.
+        let reveal_again = ui
+            .data(|data| data.get_temp::<bool>(reveal_again_id(ui)))
+            .unwrap_or(false);
+        let names = TabNames::of(&self.tabs);
+        let popover_open = self.open_pull_request.is_open();
         let slide_id = ui.id().with("tab-slide-until");
         let slide = tab_motion::sliding(ui.ctx(), slide_id);
         // The tabs are created before the window-wide controls so keyboard and screen-reader
@@ -178,14 +274,68 @@ impl Fastdiff {
             .unwrap_or(0.0);
         let gap = ui.spacing().item_spacing.x;
         let split = (row.max.x - controls_width).max(row.min.x);
-        let tabs_rect = row.with_max_x((split - gap).max(row.min.x));
+        // The + stays outside the scroll area, so it is always visible and its popover has a
+        // real anchor; the tabs scroll in the room it leaves.
+        let tabs_rect = row.with_max_x((split - gap - PLUS_BUTTON_WIDTH).max(row.min.x));
+        let mut state = StripState::default();
+        let reveal = selection_changed || reveal_again;
+        let strip = Self::tab_strip(
+            ui,
+            tabs_rect,
+            (&self.tabs, &mut self.selected_tab),
+            &names,
+            (reveal, slide),
+            &mut state,
+        );
+        // Right after the last visible tab, or at the end of the strip when the tabs overflow.
+        let plus_x = tabs_rect.min.x + strip.content_size.x.min(strip.inner_rect.width());
+        self.place_plus(ui, egui::pos2(plus_x, row.min.y), popover_open);
+        let overflows = strip.content_size.x > strip.inner_rect.width() + 0.5;
+        let overflow_changed = overflows != overflowing;
+        if overflow_changed {
+            let id = overflow_id(ui);
+            ui.data_mut(|data| data.insert_temp(id, overflows));
+            ui.ctx().request_discard("tab strip overflow changed");
+        }
+        let controls_changed = self.show_controls(ui, row, split, controls_width);
+        if !controls_changed && !overflow_changed {
+            // Read again: a click on a tab this pass already moved the selection, and storing
+            // it now keeps that click from scrolling the strip on the next pass. The selected
+            // tab's width is stored here too, so a pass that is discarded sees the growth again.
+            let grew = state.selected_grew(ui);
+            remember_reveal(ui, self.selection(), selection_changed || grew);
+        }
+        ui.separator();
+        if state.drag.dragged.is_some() {
+            tab_motion::keep_sliding(ui.ctx(), slide_id);
+        }
+        let reorder = state.drag.step();
+        if let Some(index) = state.close {
+            self.close_tab(index);
+        } else {
+            if let Some((from, to)) = reorder {
+                self.move_tab(from, to);
+            }
+            self.sync_tab_activity();
+        }
+    }
+
+    /// The scrolling strip of tabs inside `tabs_rect`.
+    fn tab_strip(
+        ui: &mut egui::Ui,
+        tabs_rect: egui::Rect,
+        (tabs, selected_tab): (&[ReviewTab], &mut usize),
+        names: &TabNames,
+        (reveal, slide): (bool, bool),
+        state: &mut StripState,
+    ) -> egui::scroll_area::ScrollAreaOutput<()> {
         let mut tabs_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(tabs_rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         tabs_ui.spacing_mut().scroll = tab_strip_scroll_style(&ui.spacing().scroll);
-        let strip = egui::ScrollArea::horizontal()
+        egui::ScrollArea::horizontal()
             .id_salt("repository-tabs")
             .auto_shrink([false, true])
             // A drag on a tab reorders it, so it must not also scroll the strip.
@@ -207,41 +357,58 @@ impl Fastdiff {
                             origin_x: ui.max_rect().min.x,
                             slide,
                         };
-                        for (index, tab) in self.tabs.iter().enumerate() {
-                            let title = titles[index];
-                            let selected = index == self.selected_tab;
-                            let view = TabView {
-                                title,
-                                name: tab_name(title),
-                                folder: suffixes[index].as_deref(),
-                                selected,
-                                is_document: tab.request.target == OpenTarget::Document,
-                                reveal: selected && reveal_selected,
-                            };
+                        for (index, tab) in tabs.iter().enumerate() {
+                            let selected = index == *selected_tab;
+                            let view = names.view(index, tab, selected, reveal);
                             // Child ids follow the tab, not its position, when tabs are reordered.
                             let handle = ui
                                 .push_id(tab.id, |ui| {
                                     Self::tab(ui, tab.id, view, motion, |action| match action {
-                                        TabAction::Select => self.selected_tab = index,
-                                        TabAction::Close => close = Some(index),
+                                        TabAction::Select => *selected_tab = index,
+                                        TabAction::Close => state.close = Some(index),
                                     })
                                 })
                                 .inner;
-                            drag.record(index, &handle);
+                            state.drag.record(index, &handle);
+                            if selected {
+                                // The title of a pull request arrives after its tab opened.
+                                let key = ui.id().with(("selected-tab-width", tab.id));
+                                state.selected = Some((key, handle.rect.width()));
+                            }
                         }
-                        if drag.dragged.is_some() {
+                        if state.drag.dragged.is_some() {
                             scroll_strip_at_edge(ui);
                         }
                     },
                 );
-            });
-        let overflows = strip.content_size.x > strip.inner_rect.width() + 0.5;
-        let overflow_changed = overflows != overflowing;
-        if overflow_changed {
-            let id = overflow_id(ui);
-            ui.data_mut(|data| data.insert_temp(id, overflows));
-            ui.ctx().request_discard("tab strip overflow changed");
+            })
+    }
+
+    fn place_plus(&mut self, ui: &mut egui::Ui, at: egui::Pos2, popover_open: bool) {
+        let mut plus_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_size(
+                    at,
+                    egui::vec2(PLUS_BUTTON_WIDTH, TAB_ROW_HEIGHT),
+                ))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let plus = Self::open_pull_request_button(&mut plus_ui, popover_open);
+        if plus.clicked() {
+            self.open_pull_request.toggle();
         }
+        self.show_open_popover(ui.ctx(), plus.rect);
+    }
+
+    /// The window-wide controls at the right end of the row. Returns whether their width changed,
+    /// which discards the pass so the tabs reserve the right room.
+    fn show_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        row: egui::Rect,
+        split: f32,
+        previous_width: f32,
+    ) -> bool {
         let mut controls_ui = ui.new_child(
             egui::UiBuilder::new()
                 // The controls keep the tab row height; the extra band under it is the scroll bar's.
@@ -250,29 +417,13 @@ impl Fastdiff {
         );
         Self::global_controls(&mut controls_ui, &mut self.help_open, &mut self.appearance);
         let measured = controls_ui.min_rect().width();
-        if (measured - controls_width).abs() > 0.5 {
+        let changed = (measured - previous_width).abs() > 0.5;
+        if changed {
             let id = controls_width_id(ui);
             ui.data_mut(|data| data.insert_temp(id, measured));
             ui.ctx().request_discard("global controls changed width");
-        } else if !overflow_changed {
-            // Read again: a click on a tab this pass already moved the selection, and storing
-            // it now keeps that click from scrolling the strip on the next pass.
-            let selection = self.selection();
-            ui.data_mut(|data| data.insert_temp(selection_id(ui), selection));
         }
-        ui.separator();
-        if drag.dragged.is_some() {
-            tab_motion::keep_sliding(ui.ctx(), slide_id);
-        }
-        let reorder = drag.step();
-        if let Some(index) = close {
-            self.close_tab(index);
-        } else {
-            if let Some((from, to)) = reorder {
-                self.move_tab(from, to);
-            }
-            self.sync_tab_activity();
-        }
+        changed
     }
 
     /// What the strip scrolls to: the selected tab's identity and how many tabs there are, so a
@@ -373,6 +524,27 @@ impl Fastdiff {
         (slot, close, shift)
     }
 
+    fn open_pull_request_button(ui: &mut egui::Ui, open: bool) -> egui::Response {
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(PLUS_BUTTON_WIDTH, 24.0), egui::Sense::click());
+        let response = response.on_hover_text("Open a pull request");
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                ui.is_enabled(),
+                "Open a pull request",
+            )
+        });
+        let color = if open || response.hovered() || response.has_focus() {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        plus_icon(ui, rect, color);
+        focus_ring(ui, &response);
+        response
+    }
+
     /// Window-wide controls: they apply to every tab, so they sit beside the tabs, not in a tab's toolbar.
     /// Added left to right in visual order, so keyboard and screen-reader order match what is seen.
     fn global_controls(
@@ -409,6 +581,10 @@ fn overflow_id(ui: &egui::Ui) -> egui::Id {
 
 fn controls_width_id(ui: &egui::Ui) -> egui::Id {
     ui.id().with("global-controls-width")
+}
+
+fn reveal_again_id(ui: &egui::Ui) -> egui::Id {
+    ui.id().with("reveal-selected-again")
 }
 
 fn selection_id(ui: &egui::Ui) -> egui::Id {
@@ -472,7 +648,7 @@ fn tab_body(
         name,
         folder,
         selected,
-        is_document,
+        kind,
         reveal,
     } = view;
     let fill = if selected || lifted {
@@ -485,7 +661,7 @@ fn tab_body(
         .corner_radius(tab_corner_radius())
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
-            let mut hovered = tab_icon(ui, selected, is_document, &mut act);
+            let mut hovered = tab_icon(ui, selected, kind, &mut act);
             ui.add_space(4.0);
             hovered |= tab_label(ui, title, name, selected, &mut act);
             if let Some(folder) = folder {
@@ -501,7 +677,7 @@ fn tab_body(
     (frame.response.rect, frame.inner)
 }
 
-fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
+pub(super) fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
     if response.has_focus() {
         ui.painter().rect_stroke(
             response.rect,
@@ -525,7 +701,7 @@ fn text_width(ui: &egui::Ui, text: &str, style: egui::TextStyle, color: egui::Co
 fn tab_icon(
     ui: &mut egui::Ui,
     selected: bool,
-    is_document: bool,
+    kind: TabKind,
     act: &mut impl FnMut(TabAction),
 ) -> bool {
     // Allocate the full label height so the icon centers on the name. CLICK without
@@ -541,12 +717,24 @@ fn tab_icon(
     } else {
         ui.visuals().weak_text_color()
     };
-    if is_document {
-        crate::sidebar::document_icon(ui, icon, color);
-    } else {
-        crate::sidebar::folder_icon(ui, icon, false, color);
+    match kind {
+        TabKind::Document => crate::sidebar::document_icon(ui, icon, color),
+        TabKind::PullRequest => crate::sidebar::pull_request_icon(ui, icon, color),
+        TabKind::Repository => crate::sidebar::folder_icon(ui, icon, false, color),
     }
     response.hovered()
+}
+
+/// The + after the last tab, which opens the pull request popover. Weak until hovered or open.
+fn plus_icon(ui: &egui::Ui, rect: egui::Rect, color: egui::Color32) {
+    let center = rect.center();
+    let stroke = egui::Stroke::new(1.2, color);
+    for (a, b) in [
+        (egui::vec2(-4.0, 0.0), egui::vec2(4.0, 0.0)),
+        (egui::vec2(0.0, -4.0), egui::vec2(0.0, 4.0)),
+    ] {
+        ui.painter().line_segment([center + a, center + b], stroke);
+    }
 }
 
 /// The name button, the tab's keyboard stop; returns whether the pointer is over it.

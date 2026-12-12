@@ -5,13 +5,15 @@ use crate::{
         markdown::{MARKDOWN_LIMIT_NOTICE, MarkdownDisplay, MarkdownView},
     },
     settings::SettingsStore,
-    sidebar::FileTree,
+    sidebar::{FileTree, TreeView},
     state::Preferences,
     theme::ThemeId,
     worker::{Event, Worker},
 };
 use fastdiff_cli::{IpcServer, OpenRequest, OpenTarget};
-use fastdiff_core::{FileChange, GitPath, ReflogList, ReflogRequest, RowKind, View};
+use fastdiff_core::{
+    FileChange, GitPath, PullRequestInfo, ReflogList, ReflogRequest, RowKind, View,
+};
 use std::{
     sync::{
         Arc,
@@ -45,8 +47,10 @@ mod markdown;
 mod markdown_links;
 #[cfg(test)]
 mod markdown_tests;
+mod open_pull_request;
 #[cfg(test)]
 mod path_tests;
+mod pull_request;
 mod reflog;
 #[cfg(test)]
 mod reflog_paging_tests;
@@ -61,6 +65,7 @@ use tabs::{
     TAB_SCROLL_BAR_GAP, TAB_SCROLL_BAR_WIDTH, tab_name, tab_strip_scroll_style, tab_suffixes,
 };
 mod theme_menu;
+
 #[cfg(test)]
 mod theme_menu_tests;
 
@@ -116,6 +121,8 @@ pub struct ReviewTab {
     branch: Option<String>,
     full_available: bool,
     notice: Option<String>,
+    /// Known once the pull request's first status arrives.
+    pull_request: Option<PullRequestInfo>,
     worker: Option<Worker>,
     foreground: bool,
     generation: u64,
@@ -159,8 +166,13 @@ impl ReviewTab {
             branch: None,
             full_available: true,
             notice: None,
+            pull_request: None,
             selected: request.file.clone(),
-            view: request.view,
+            view: if request.pull_request.is_some() {
+                View::PullRequest
+            } else {
+                request.view
+            },
             request,
             worker: Some(worker),
             foreground: true,
@@ -186,7 +198,10 @@ impl ReviewTab {
 
     fn refresh(&mut self) {
         if self.worker.as_ref().is_some_and(Worker::is_finished) {
-            self.request.view = self.view;
+            // A pull request tab always shows the pull request view; its request keeps the default.
+            if !self.is_pull_request() {
+                self.request.view = self.view;
+            }
             self.worker = Some(Worker::spawn(self.request.clone(), self.context.clone()));
             self.generation = 0;
         } else {
@@ -194,7 +209,7 @@ impl ReviewTab {
         }
         self.loading = true;
         self.error = None;
-        if self.document_mode {
+        if self.document_mode && !self.is_pull_request() {
             self.load_document();
         } else if let Some(worker) = &self.worker {
             worker.refresh(self.generation, self.view);
@@ -204,9 +219,14 @@ impl ReviewTab {
         }
     }
 
-    /// A tab opened for one file shows only that file; the Git views belong to repository tabs.
-    fn has_git_views(&self) -> bool {
+    /// A repository or pull request tab lists changed files; a tab opened for one file does not.
+    fn has_changes(&self) -> bool {
         self.has_repository && self.request.target == OpenTarget::Repository
+    }
+
+    /// All, Unstaged, Staged, and Unpushed belong to local changes; a pull request has one view.
+    fn has_git_views(&self) -> bool {
+        self.has_changes() && !self.is_pull_request()
     }
 
     /// Shows the changes of `view`, also when the tab was showing the file itself.
@@ -310,11 +330,15 @@ impl ReviewTab {
                 } if generation == self.generation => {
                     self.notice = message;
                 }
+                Event::PullRequest { generation, info } if generation == self.generation => {
+                    self.pull_request = Some(*info);
+                }
                 Event::Availability {
                     generation,
                     available,
                 } if generation == self.generation => {
-                    self.full_available = available;
+                    // A pull request has no working tree file to show.
+                    self.full_available = available && !self.is_pull_request();
                 }
                 Event::DocumentPath { generation, path } if generation == self.generation => {
                     if self.request.target == OpenTarget::Document && self.has_repository {
@@ -341,7 +365,13 @@ impl ReviewTab {
                         self.visible_files = self.tree.filtered_files(&self.filter);
                     }
                     if self.document_mode {
-                        continue;
+                        // A pull request's preview follows its new head; a file the pull request
+                        // no longer previews falls back to the diff below.
+                        if !self.is_pull_request() || self.reload_pull_request_preview() {
+                            continue;
+                        }
+                        self.document_mode = false;
+                        self.markdown.clear();
                     }
                     let selected_index = self
                         .selected
@@ -480,7 +510,9 @@ impl ReviewTab {
                     message,
                 } if generation == self.generation => {
                     self.error = Some(message);
-                    if self.document_mode || self.provisional {
+                    // A pull request's refresh can fail (offline) while its preview is fine, so
+                    // the preview stays, as a diff does.
+                    if (self.document_mode && !self.is_pull_request()) || self.provisional {
                         self.provisional = false;
                         self.presentation = None;
                         self.clear_search_results();
@@ -527,7 +559,7 @@ impl ReviewTab {
     }
 
     fn toggle_document(&mut self, document_mode: bool) {
-        if self.document_mode == document_mode {
+        if self.document_mode == document_mode || (document_mode && self.is_pull_request()) {
             return;
         }
         if !document_mode {
@@ -622,6 +654,7 @@ pub struct Fastdiff {
     help_open: bool,
     fallback_fonts: crate::fallback_fonts::Watch,
     appearance: theme_menu::Appearance,
+    open_pull_request: open_pull_request::Entry,
 }
 
 /// The `--color-theme` override of a request. A GUI that does not know the id ignores it.
@@ -664,6 +697,7 @@ impl Fastdiff {
             help_open: false,
             fallback_fonts: crate::fallback_fonts::Watch::default(),
             appearance,
+            open_pull_request: Default::default(),
         }
     }
 
@@ -718,8 +752,13 @@ impl Fastdiff {
             let tab = &mut self.tabs[index];
             tab.reveal_requested = request.file.is_some();
             let document_mode = request.target == OpenTarget::Document;
+            let view = if tab.is_pull_request() {
+                tab.view
+            } else {
+                request.view
+            };
             if tab.document_mode != document_mode
-                || tab.view != request.view
+                || tab.view != view
                 || request
                     .file
                     .as_ref()
@@ -733,7 +772,7 @@ impl Fastdiff {
                 tab.markdown.clear();
             }
             tab.selected = request.file.or_else(|| tab.selected.clone());
-            tab.view = request.view;
+            tab.view = view;
             if tab.foreground {
                 tab.refresh();
             }
@@ -748,6 +787,11 @@ impl Fastdiff {
     fn matching_tab(&self, request: &OpenRequest, native_windows: bool) -> Option<usize> {
         self.tabs.iter().position(|tab| {
             repository_identity::same_repository(&tab.request, request, native_windows)
+                && pull_request::same_pull_request(
+                    tab.request.pull_request.as_ref(),
+                    tab.pull_request.as_ref(),
+                    request.pull_request.as_ref(),
+                )
                 && tab.request.target == request.target
                 && same_wsl(&tab.request, request)
         })
@@ -760,8 +804,12 @@ impl Fastdiff {
                 continue;
             }
             tab.foreground = foreground;
+            // A pull request is fetched on open and on F5 only, so switching back reloads it
+            // only when nothing was shown yet.
             if foreground {
-                tab.refresh();
+                if !tab.is_pull_request() || tab.pull_request.is_none() {
+                    tab.refresh();
+                }
             } else {
                 tab.generation += 1;
                 tab.reflog_generation += 1;
@@ -891,6 +939,9 @@ impl Fastdiff {
         let tab = &mut self.tabs[self.selected_tab];
         egui::TopBottomPanel::bottom("status").show(context, |ui| {
             ui.horizontal(|ui| {
+                if let Some(head) = tab.pull_request_status_text() {
+                    pull_request::status_entry(ui, &head);
+                }
                 if tab.has_repository
                     && let Some(branch) = &tab.branch
                 {
@@ -991,8 +1042,8 @@ impl Fastdiff {
             });
         });
         let maximum_sidebar = (context.content_rect().width() * 0.4).max(1.0);
-        // A repository tab keeps its changes in sight, also while it shows a file itself.
-        if tab.has_git_views() || (tab.has_repository && tab.reflog_open) {
+        // The changes stay in sight, also while the tab shows a file itself.
+        if tab.has_changes() || (tab.has_repository && tab.reflog_open) {
             egui::SidePanel::left("files")
                 .resizable(true)
                 .default_width(260.0_f32.min(maximum_sidebar))
@@ -1003,6 +1054,7 @@ impl Fastdiff {
         egui::CentralPanel::default().show(context, |ui| {
             let markdown_eligible = tab.markdown_eligible();
             let markdown_path = tab.document_location();
+            pull_request::show_header(tab, ui);
             Self::path_row(tab, ui, &mut self.preferences.unified);
             // The notice explains the changes list, so a whole-file view does not show it.
             if !tab.document_mode
@@ -1108,8 +1160,14 @@ impl Fastdiff {
             } else if tab.error.is_none() {
                 ui.centered_and_justified(|ui| {
                     ui.vertical_centered(|ui| {
-                        ui.label("No changes in this view");
-                        ui.label(if tab.view == View::All {
+                        ui.label(if tab.is_pull_request() {
+                            "No changes in this pull request"
+                        } else {
+                            "No changes in this view"
+                        });
+                        ui.label(if tab.is_pull_request() {
+                            "Refresh (F5) to fetch it again."
+                        } else if tab.view == View::All {
                             "Check that this is the right repository, or refresh (F5)."
                         } else {
                             "Try All to see other changes, or refresh (F5)."
@@ -1119,7 +1177,8 @@ impl Fastdiff {
             }
         });
         // Opened after the panel, which borrows the current tab.
-        if let Some(request) = link_request {
+        let pending = self.open_pull_request.take_pending();
+        for request in link_request.into_iter().chain(pending) {
             self.open(request, context);
         }
         self.help(context);
@@ -1127,11 +1186,11 @@ impl Fastdiff {
 
     fn toolbar(tab: &mut ReviewTab, ui: &mut egui::Ui) {
         ui.add_space(TOOLBAR_TOP_GAP);
-        let git_views = tab.has_git_views();
-        if !git_views || !toolbar_needs_two_rows(ui.available_width(), !tab.search.is_empty()) {
+        let has_changes = tab.has_changes();
+        if !has_changes || !toolbar_needs_two_rows(ui.available_width(), !tab.search.is_empty()) {
             ui.horizontal(|ui| {
                 Self::search_controls(tab, ui);
-                if git_views {
+                if has_changes {
                     ui.separator();
                     Self::view_controls(tab, ui);
                 }
@@ -1188,6 +1247,10 @@ impl Fastdiff {
 
     /// None is highlighted while the tab shows the file itself; a click returns to the diff.
     fn view_controls(tab: &mut ReviewTab, ui: &mut egui::Ui) {
+        if tab.is_pull_request() {
+            pull_request::toolbar_button(tab, ui);
+            return;
+        }
         for (label, view) in [
             ("All", View::All),
             ("Unstaged", View::Unstaged),
@@ -1218,12 +1281,11 @@ impl Fastdiff {
             tab.selected.as_ref().map(GitPath::display)
         };
         // A tab opened for one file has no diff to lay out.
-        let has_layout = tab.has_git_views() || !tab.document_mode;
+        let has_layout = tab.has_changes() || !tab.document_mode;
         let separate_layout = ui.available_width() < LAYOUT_ROW_WIDTH;
         let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
         let right_to_left = egui::Layout::right_to_left(egui::Align::Center);
         ui.allocate_ui_with_layout(row, right_to_left, |ui| {
-            Self::copy_menu(tab, ui);
             tab.file_buttons(ui);
             if has_layout && !separate_layout {
                 Self::layout_buttons(tab, ui, unified);
@@ -1238,7 +1300,9 @@ impl Fastdiff {
                         "path",
                         path,
                         egui::RichText::new(path).monospace(),
-                    );
+                    )
+                    .on_hover_text("Right-click to copy")
+                    .context_menu(|ui| Self::copy_menu(tab, ui, path, None));
                 }
             });
         });
@@ -1265,75 +1329,76 @@ impl Fastdiff {
                 .clicked()
             {
                 *unified = value;
-                tab.toggle_document(false);
+                if tab.is_pull_request() && tab.document_mode {
+                    // The fetched diff is still current, so the pull request is not fetched again.
+                    tab.toggle_pull_request_preview();
+                } else {
+                    tab.toggle_document(false);
+                }
             }
         }
     }
 
-    fn copy_menu(tab: &mut ReviewTab, ui: &mut egui::Ui) {
-        ui.menu_button("Copy", |ui| {
-            let path = if tab.request.target == OpenTarget::Document {
-                Some(tab.request.repository.clone())
-            } else {
-                tab.selected.as_ref().map(GitPath::display)
-            };
-            if ui
-                .add_enabled(path.is_some(), egui::Button::new("Copy path"))
-                .clicked()
-            {
-                if let Some(path) = path {
-                    ui.ctx().copy_text(path);
-                }
-                ui.close();
-            }
-            ui.separator();
-            let available = !tab.document_mode
-                && tab.presentation.as_ref().is_some_and(|p| {
-                    p.document
-                        .document
-                        .comparisons
-                        .get(tab.comparison)
-                        .is_some()
-                });
-            ui.add_enabled_ui(available, |ui| {
-                if let Some(presentation) = &mut tab.presentation {
-                    let comparisons = &presentation.document.document.comparisons;
-                    if let Some(comparison) = comparisons.get(tab.comparison) {
-                        ui.label(format!("Copy comparison: {}", comparison.label));
-                    }
-                    if comparisons.len() > 1 {
-                        let previous = tab.comparison;
-                        for (index, comparison) in comparisons.iter().enumerate() {
-                            ui.selectable_value(
-                                &mut tab.comparison,
-                                index,
-                                format!("{} comparison", comparison.label),
-                            );
-                        }
-                        if previous != tab.comparison {
-                            presentation.clear_selection();
-                        }
-                        ui.separator();
-                    }
-                }
-                // A picture has no source text to copy.
-                let has_pictures = tab.presentation.as_ref().is_some_and(|presentation| {
-                    presentation
-                        .document
-                        .images
-                        .get(tab.comparison)
-                        .is_some_and(|images| !images.is_empty())
-                });
-                for (label, source) in [("Copy patch", false), ("Copy source", true)] {
-                    if ui
-                        .add_enabled(!(source && has_pictures), egui::Button::new(label))
-                        .clicked()
-                    {
-                        tab.copy_comparison(ui.ctx(), source);
-                        ui.close();
-                    }
-                }
+    /// The copy actions of a right-click menu. `path` is what Copy path copies. The comparison
+    /// actions copy the shown file's selected comparison: the path row's menu always lists them
+    /// (disabled when nothing is loaded), a file row's menu only when that file is shown.
+    fn copy_menu(tab: &mut ReviewTab, ui: &mut egui::Ui, path: &str, row: Option<&GitPath>) {
+        if ui.button("Copy path").clicked() {
+            ui.ctx().copy_text(path.to_owned());
+            ui.close();
+        }
+        let available = !tab.document_mode
+            && tab.presentation.as_ref().is_some_and(|p| {
+                p.document
+                    .document
+                    .comparisons
+                    .get(tab.comparison)
+                    .is_some()
             });
+        if row.is_some_and(|row| tab.selected.as_ref() != Some(row))
+            || (row.is_some() && !available)
+        {
+            return;
+        }
+        ui.separator();
+        // A picture has no source text to copy.
+        let has_pictures = tab.presentation.as_ref().is_some_and(|presentation| {
+            presentation
+                .document
+                .images
+                .get(tab.comparison)
+                .is_some_and(|images| !images.is_empty())
+        });
+        ui.add_enabled_ui(available, |ui| {
+            if let Some(presentation) = &mut tab.presentation {
+                let comparisons = &presentation.document.document.comparisons;
+                if let Some(comparison) = comparisons.get(tab.comparison) {
+                    ui.label(format!("Copy comparison: {}", comparison.label));
+                }
+                if comparisons.len() > 1 {
+                    let previous = tab.comparison;
+                    for (index, comparison) in comparisons.iter().enumerate() {
+                        ui.selectable_value(
+                            &mut tab.comparison,
+                            index,
+                            format!("{} comparison", comparison.label),
+                        );
+                    }
+                    if previous != tab.comparison {
+                        presentation.clear_selection();
+                    }
+                    ui.separator();
+                }
+            }
+            for (label, source) in [("Copy patch", false), ("Copy source", true)] {
+                if ui
+                    .add_enabled(!(source && has_pictures), egui::Button::new(label))
+                    .clicked()
+                {
+                    tab.copy_comparison(ui.ctx(), source);
+                    ui.close();
+                }
+            }
         });
     }
 
@@ -1357,29 +1422,47 @@ impl Fastdiff {
         } else {
             panel.exact_height(panel_height.min(height))
         };
-        panel.show_inside(ui, |ui| {
-            let response = egui::CollapsingHeader::new("Reflog")
-                .id_salt(("reflog-disclosure", tab.id))
-                .open(Some(tab.reflog_open))
-                .show(ui, |ui| tab.show_reflog(ui, theme));
-            if response.header_response.clicked() {
-                tab.toggle_reflog();
-            }
-        });
+        // A pull request's commits are fetched into private refs, so the branch reflog is
+        // not about it.
+        if !tab.is_pull_request() {
+            panel.show_inside(ui, |ui| {
+                let response = egui::CollapsingHeader::new("Reflog")
+                    .id_salt(("reflog-disclosure", tab.id))
+                    .open(Some(tab.reflog_open))
+                    .show(ui, |ui| tab.show_reflog(ui, theme));
+                if response.header_response.clicked() {
+                    tab.toggle_reflog();
+                }
+            });
+        }
         if tab.request.target == OpenTarget::Document {
             return;
         }
         ui.shrink_clip_rect(ui.available_rect_before_wrap());
         ui.add_space(SIDEBAR_TOP_GAP);
         let previous_filter = tab.filter.clone();
-        let selected = tab.tree.show(
-            ui,
-            &tab.root,
-            &tab.files,
-            &mut tab.filter,
-            tab.selected.as_ref(),
+        // The tree is taken out of the tab while it draws, so a row's context menu can use the tab.
+        let mut tree = std::mem::take(&mut tab.tree);
+        let mut filter = std::mem::take(&mut tab.filter);
+        let files = Arc::clone(&tab.files);
+        let root = tab.root.clone();
+        let current = tab.selected.clone();
+        let view = TreeView {
+            root: &root,
+            files: &files,
+            selected: current.as_ref(),
             theme,
+        };
+        let selected = tree.show_with_menu(
+            ui,
+            view,
+            &mut filter,
+            Some(&mut |ui: &mut egui::Ui, file: &FileChange| {
+                Self::copy_menu(tab, ui, &file.path.display(), Some(&file.path));
+            }),
         );
+        tab.tree = tree;
+        tab.filter = filter;
         if previous_filter != tab.filter {
             tab.visible_files = tab.tree.filtered_files(&tab.filter);
         }

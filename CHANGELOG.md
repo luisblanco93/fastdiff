@@ -6,16 +6,19 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 
 ### Added
 
+- Review a GitHub pull request with `dff https://github.com/<owner>/<repo>/pull/<number>` or `dff --pr <number>`. The pull request's changed files open in a tab with the same diff view as Unpushed. The commits are fetched with Git into private `refs/fastdiff/` refs, so your branches and working tree are untouched. With the GitHub CLI (`gh`) installed and signed in, the tab shows the title, author, state, and target branch. Press F5 to fetch again. A pull request tab has its own icon, a header with the title, state, and branches, and a + button after the last tab opens another pull request from a link or number; pasting a pull request link outside a text field does the same. The state shows as a GitHub-style pill, and a Markdown file of the pull request can be previewed rendered from its head commit.
 - Images now show as pictures. `fastdiff logo.png`, or **Source** on an image in the changes list, opens the picture with its size in pixels and its file size. The diff of a changed image shows **Before** and **After**, each with its size, side by side or stacked to match the layout you chose. A new image shows only After and a deleted one only Before. It works in All, Unstaged, Staged, and Unpushed, and editing the image on disk updates the view without F5.
 - PNG, JPEG, GIF (first frame), WebP, BMP, and ICO are supported. Pictures shrink to fit and are never enlarged, with a gray checkerboard behind them to show transparency. Images over 10 MiB or 64 megapixels, damaged images, and Git LFS pointer files show a short message for that side, and the other side still shows. SVG, zoom, and pixel comparison are not included.
 - The helper protocol is now 6. Update the Windows GUI and the WSL helper together.
 
 ### Changed
 
+- Copy path, patch, and source now open from a right-click on the path above the content or on a file in the tree, instead of a Copy button in the path row. The copy shortcuts are unchanged.
 - **Source** replaces **Full file** and **Git Diff**. It is available for every file in the changes list and shows the file without its diff; Markdown files also keep **Preview**. The changes list now stays visible beside the file; click **Side by side**, **Unified**, a Git view, or a file in the list, or press Ctrl+1–4, to return to the changes. A tab opened for one file with `fastdiff <file>` now shows only that file; open the repository to see its diff.
 
 ### Fixed
 
+- The selected tab is scrolled fully into view, close button included, also when its name grows after it opened, such as a pull request whose title arrives later.
 - Double-clicking to select a line no longer needs two very quick clicks, and an extra quick click no longer clears the selection.
 
 ## [1.4.2] - 2026-12-09

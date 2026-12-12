@@ -12,8 +12,8 @@ pub use image::{
     read_image_file,
 };
 pub use model::{
-    CommittedComparison, Comparison, DiffDocument, DiffRow, FileChange, GitPath, ReflogEntry,
-    ReflogList, ReflogRequest, RowKind, View,
+    CommittedComparison, Comparison, DiffDocument, DiffRow, FileChange, GitPath, PullRequestInfo,
+    PullRequestSpec, PullRequestStatus, ReflogEntry, ReflogList, ReflogRequest, RowKind, View,
 };
 pub use process::CancelToken;
 pub use repository::Repository;
@@ -39,6 +39,8 @@ pub enum Error {
     InvalidData(String),
     #[error("{0}")]
     Document(String),
+    #[error("{0}")]
+    PullRequest(String),
     #[error("Invalid repository-relative path")]
     InvalidPath,
     #[error("File access failed: {0}")]

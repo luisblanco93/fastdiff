@@ -300,6 +300,7 @@ fn spawn(root: &Path) -> Worker {
             wsl: None,
             theme: false,
             color_theme: None,
+            pull_request: None,
         },
         egui::Context::default(),
     )

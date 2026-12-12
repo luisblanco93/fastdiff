@@ -12,6 +12,7 @@ fn viewer() -> Fastdiff {
         help_open: false,
         fallback_fonts: Default::default(),
         appearance: Default::default(),
+        open_pull_request: Default::default(),
         retired_workers: Vec::new(),
     }
 }
@@ -136,7 +137,6 @@ fn narrow_toolbar_keeps_controls_and_filter_inside_window() {
             "Unified",
             "Preview",
             "Source",
-            "Copy",
             "100%",
             "UI −",
             "UI +",
@@ -590,14 +590,14 @@ fn tabs_with_the_same_name_show_their_parent_folder() {
 }
 
 #[test]
-fn path_row_keeps_copy_and_layout_choice_without_a_selected_file() {
+fn path_row_keeps_the_layout_choice_without_a_selected_file() {
     let mut app = viewer();
     app.tabs[0].selected = None;
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1100.0, 720.0))
         .build_state(|context, app| app.show(context), app);
     harness.run();
-    for label in ["Copy", "Side by side", "Unified"] {
+    for label in ["Side by side", "Unified"] {
         assert!(harness.query_by_label(label).is_some(), "{label}");
     }
     harness.get_by_label("Unified").click();
@@ -706,10 +706,11 @@ fn keyboard_order_reaches_the_tabs_before_the_global_controls() {
             .get_by_role_and_label(Role::Tab, "repo")
             .is_focused()
     );
-    for _ in 0..2 {
+    for _ in 0..3 {
         harness.key_press(egui::Key::Tab);
         harness.run();
     }
-    // Tab name, its close control, then the controls in the order they are drawn.
+    // Tab name, its close control, the + after the tabs, then the controls in the order they
+    // are drawn.
     assert!(harness.get_by_label("UI −").is_focused());
 }
