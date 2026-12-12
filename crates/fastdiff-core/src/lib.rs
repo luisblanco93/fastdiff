@@ -13,7 +13,8 @@ pub use image::{
 };
 pub use model::{
     CommittedComparison, Comparison, DiffDocument, DiffRow, FileChange, GitPath, PullRequestInfo,
-    PullRequestSpec, PullRequestStatus, ReflogEntry, ReflogList, ReflogRequest, RowKind, View,
+    PullRequestSpec, PullRequestStatus, ReflogEntry, ReflogList, ReflogRequest, ReviewComment,
+    ReviewThread, ReviewThreads, RowKind, View,
 };
 pub use process::CancelToken;
 pub use repository::Repository;

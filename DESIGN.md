@@ -177,11 +177,13 @@ One color per kind of tab, for the active tab's icon and underline, and dimmed t
 - **Lime** (#58EA51): Reflog branch names, only with `--theme`.
 
 ### Named Rules
-**The Diff-Only Hue Rule.** Saturated hue belongs to diff rows, badges, and syntax (and the pull request state pill and the active tab). Chrome stays neutral gray so change is the loudest thing on screen.
+**The Diff-Only Hue Rule.** Saturated hue belongs to diff rows, badges, and syntax (and the pull request state pill, the active tab, and review cards). Chrome stays neutral gray so change is the loudest thing on screen.
 
 **The Pull Request State Exception.** The pull request state is a filled pill in GitHub's state colors (green open, purple merged, red closed, gray draft), with a white glyph and a white word. This is a deliberate, user-chosen exception to the Diff-Only Hue Rule: the pill is the only saturated fill in the window chrome, and its hues appear nowhere else in it. White on each fill meets 4.5:1 in every theme.
 
 **The Active Tab Exception.** The active tab is colored by what it shows: teal for a repository, amber for a file, blue for a pull request. This is a deliberate, user-chosen exception to the Diff-Only Hue Rule, so the kind of tab is clear at a glance. The color stays in the icon and the 2px underline; the fill and the label stay neutral, and inactive tabs stay gray until hovered, when the icon alone takes the color dimmed to 50%. The three hues avoid the green, red and purple of diffs and pull request states, and the icon shape always says the same thing without color.
+
+**The Review Card Exception.** Review comment cards are tinted with the pull request blue, so a conversation is never mistaken for code. This is a deliberate, user-chosen exception to the Diff-Only Hue Rule. The fill is a 4% tint of the panel; only the border, the reply connector, and the open card's accent carry visible blue, and outdated threads use the warning color for that word. Resolved cards are gray. Words always say the same thing as the color.
 
 **The One Selection Blue Rule.** In the Default theme, source selection and search matches share Tide Blue. A second highlight color never competes with it. Other themes keep selection and search match as two slots, because one shared color would turn selections orange or yellow.
 
@@ -277,6 +279,14 @@ Compact and utilitarian: small, unadorned, every state legible.
 ### Pull request header
 - **Rows:** two 24px rows above the path row, flat, closed by a hairline. First: glyph, `#123` (weak), the state pill, then the title (strong, truncated, full text on hover), so the state sits right after the number and the title takes the rest. Second, one truncating line: `octo wants to merge fix into main` (merged: `octo merged fix into main`; closed: `octo wanted to merge fix into main`; without an author, `fix into main`). The author and connecting words are weak, the branch names use the normal text color; the UI font has no arrow glyphs, so it uses words.
 - **State pill:** 20px tall, fully rounded (radius 10px), filled with the state color, 8px side padding, an 11px white glyph and the state word in white 4px apart. Open green, merged purple, closed red, draft gray (dark fills: #238636, #8957E5, #DA3633, #6E7681; light fills: #1F883D, #8250DF, #CF222E, #59636E). Glyphs are drawn like the pull request icon: open is the plain icon, merged joins the right dot to the left line with a curve, closed ends the right line in a cross, draft dashes the right line. A contrast test enforces white on each fill at 4.5:1 in every theme.
+
+### Review comment cards
+- **Placement:** between diff rows, under the commented line, aligned with the code column of its side; at most 640px wide. A card covers whole diff rows, and the commented line is never folded away.
+- **Header:** 24px, the whole bar toggles the card: disclosure triangle, who and when, then at the right the facts (Resolved, the commented lines, or the line an outdated thread was on) and, when open, Open on GitHub. A closed card shows the first line of the comment, the number of comments, and who wrote last.
+- **Replies:** indented 24px (16px in narrow cards) with a connector line from the first comment, because GitHub's replies all answer the first one. Each person has a 16px circle with initials, never a downloaded photo; the pull request's author has an Author tag.
+- **Suggested changes:** added lines on the addition tint with `+` and a Copy button.
+- **Threads without a line:** one bar above the diff opens the outdated and whole-file threads; outdated ones show the code they were written on.
+- **Finding:** a comment glyph and count at the right of a tree row, and the count with two arrows at the right end of the pull request header's title row. A loading problem is a short label in the warning color there, with the reason on hover.
 
 ### Status bar
 - **Style:** small text; branch glyph and name (max 360px or half the window), or the pull request glyph and source branch in a pull request tab, spinner while loading, changed-file count and root, key hints only at 900px or wider.

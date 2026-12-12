@@ -14,6 +14,24 @@ const FASTDIFF_ACTIVE_TAB: Color32 = Color32::from_rgb(0x2B, 0x2B, 0x2B);
 /// How much of a tab's color its icon takes while an inactive tab is hovered; the rest is panel.
 const HOVERED_TAB_ICON_STRENGTH: f32 = 0.5;
 
+/// How much of the pull request blue each part of a review card takes; the rest is panel. A
+/// thread that still needs an answer takes more of it than a resolved one.
+const CARD_FILL_STRENGTH: f32 = 0.04;
+const CARD_CODE_STRENGTH: f32 = 0.16;
+const CARD_CONNECTOR_STRENGTH: f32 = 0.8;
+const OPEN_HEADER_STRENGTH: f32 = 0.18;
+const OPEN_BORDER_STRENGTH: f32 = 0.7;
+const RESOLVED_HEADER_STRENGTH: f32 = 0.08;
+const RESOLVED_BORDER_STRENGTH: f32 = 0.35;
+/// Added to the header while it is hovered.
+const HOVERED_HEADER_STRENGTH: f32 = 0.06;
+/// How far facts on a tinted card move from the chrome text toward the strong text.
+const CARD_FACT_STRENGTH: f32 = 0.45;
+/// How much of the fact color the circle behind an initial takes; the rest is panel.
+const CARD_AVATAR_STRENGTH: f32 = 0.3;
+/// The same for the colored text on a card, which would be too faint on the tinted header.
+const CARD_ACCENT_STRENGTH: f32 = 0.35;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ThemeId {
     Fastdiff,
@@ -166,6 +184,28 @@ pub struct TabColors {
     pub pull_request: Color32,
 }
 
+/// The colors of one review card, all opaque so their contrast does not depend on what is under
+/// the card.
+#[derive(Clone, Copy, Debug)]
+pub struct ReviewCardColors {
+    pub fill: Color32,
+    pub header: Color32,
+    pub header_hovered: Color32,
+    pub border: Color32,
+    /// The line that joins replies to the first comment.
+    pub connector: Color32,
+    /// The circle behind a person's initial. Neutral: hue on a card is about its state.
+    pub avatar: Color32,
+    /// Links, and the mark of an unresolved thread.
+    pub accent: Color32,
+    /// "2 outdated threads".
+    pub outdated: Color32,
+    /// Ages, line numbers and "Resolved".
+    pub fact: Color32,
+    /// Background of inline code.
+    pub code: Color32,
+}
+
 impl Theme {
     pub fn visuals(&self) -> Visuals {
         let mut visuals = match self.appearance {
@@ -237,6 +277,38 @@ impl Theme {
                 document: Color32::from_rgb(0x97, 0x5D, 0x30),
                 pull_request: Color32::from_rgb(0x41, 0x66, 0xB8),
             },
+        }
+    }
+
+    /// Review cards take the blue that pull request tabs have, blended into the panel. Green, red
+    /// and purple stay with diffs and pull request states.
+    pub fn review_card(&self, resolved: bool) -> ReviewCardColors {
+        let visuals = self.visuals();
+        let strong = visuals.strong_text_color();
+        let blue = self.tab_colors().pull_request;
+        let tint = |strength| visuals.panel_fill.lerp_to_gamma(blue, strength);
+        let (header, border) = if resolved {
+            (RESOLVED_HEADER_STRENGTH, RESOLVED_BORDER_STRENGTH)
+        } else {
+            (OPEN_HEADER_STRENGTH, OPEN_BORDER_STRENGTH)
+        };
+        let fact = visuals
+            .text_color()
+            .lerp_to_gamma(strong, CARD_FACT_STRENGTH);
+        ReviewCardColors {
+            fill: tint(CARD_FILL_STRENGTH),
+            header: tint(header),
+            header_hovered: tint(header + HOVERED_HEADER_STRENGTH),
+            border: tint(border),
+            connector: tint(CARD_CONNECTOR_STRENGTH),
+            avatar: visuals.panel_fill.lerp_to_gamma(fact, CARD_AVATAR_STRENGTH),
+            accent: blue.lerp_to_gamma(strong, CARD_ACCENT_STRENGTH),
+            outdated: self
+                .status
+                .warning
+                .lerp_to_gamma(strong, CARD_ACCENT_STRENGTH),
+            fact,
+            code: tint(CARD_CODE_STRENGTH),
         }
     }
 

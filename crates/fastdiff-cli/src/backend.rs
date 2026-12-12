@@ -5,7 +5,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use fastdiff_core::{
     CancelToken, DiffDocument, FileChange, GitPath, ImageSource, PullRequestSpec,
-    PullRequestStatus, ReflogList, ReflogRequest, Repository, TextDocument, View,
+    PullRequestStatus, ReflogList, ReflogRequest, Repository, ReviewThreads, TextDocument, View,
 };
 use std::{
     io::Write,
@@ -24,6 +24,10 @@ use std::{
 /// contents of changed files), each limited to 180 s by the core. Staying above their sum makes a
 /// slow download end with the core's notice instead of a helper timeout.
 const PULL_REQUEST_TIMEOUT: Duration = Duration::from_secs(4 * 180 + 30);
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longer than the 60 s the core allows for all pages of review threads.
+const REVIEW_THREADS_TIMEOUT: Duration = Duration::from_secs(75);
 
 /// The bytes of one image. `path` is the canonical path, set only for a `File` source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,7 +295,27 @@ impl Backend {
             } => Ok((Vec::new(), None)),
         }
     }
-    /// Fetches the pull request and lists its changed files; this is the only network access.
+    /// Reads the review threads of a pull request from GitHub. Call it after `pull_request`.
+    pub fn review_threads(
+        &self,
+        spec: &PullRequestSpec,
+        cancel: &CancelToken,
+    ) -> Result<ReviewThreads> {
+        match self {
+            Self::Local { repository, .. }
+            | Self::Document {
+                repository: Some(repository),
+                ..
+            } => repository
+                .review_threads(spec, cancel)
+                .map_err(|error| Error::Backend(error.to_string())),
+            Self::Wsl(client) => client.review_threads(spec, cancel),
+            Self::Document {
+                repository: None, ..
+            } => Ok(ReviewThreads::default()),
+        }
+    }
+    /// Fetches the pull request and lists its changed files.
     pub fn pull_request(
         &self,
         spec: &PullRequestSpec,
@@ -551,16 +575,20 @@ impl HelperClient {
         cancel: &CancelToken,
     ) -> Result<PullRequestStatus> {
         let request = HelperRequest::PullRequest { spec: spec.clone() };
-        let mut process = self.inner.lock().map_err(|poisoned| {
-            poisoned.into_inner().terminate();
-            Error::Protocol("Helper client lock poisoned".into())
-        })?;
-        match process.request_with_timeout(request, cancel, PULL_REQUEST_TIMEOUT)? {
+        match self.request_with_timeout(request, cancel, PULL_REQUEST_TIMEOUT)? {
             HelperResponse::PullRequest { status } => Ok(status),
-            response => {
-                drop(process);
-                Err(self.unexpected(response))
-            }
+            response => Err(self.unexpected(response)),
+        }
+    }
+    pub fn review_threads(
+        &self,
+        spec: &PullRequestSpec,
+        cancel: &CancelToken,
+    ) -> Result<ReviewThreads> {
+        let request = HelperRequest::ReviewThreads { spec: spec.clone() };
+        match self.request_with_timeout(request, cancel, REVIEW_THREADS_TIMEOUT)? {
+            HelperResponse::ReviewThreads { review } => Ok(review),
+            response => Err(self.unexpected(response)),
         }
     }
     pub fn diff(
@@ -623,11 +651,19 @@ impl HelperClient {
         }
     }
     fn request(&self, request: HelperRequest, cancel: &CancelToken) -> Result<HelperResponse> {
+        self.request_with_timeout(request, cancel, REQUEST_TIMEOUT)
+    }
+    fn request_with_timeout(
+        &self,
+        request: HelperRequest,
+        cancel: &CancelToken,
+        timeout: Duration,
+    ) -> Result<HelperResponse> {
         let mut process = self.inner.lock().map_err(|poisoned| {
             poisoned.into_inner().terminate();
             Error::Protocol("Helper client lock poisoned".into())
         })?;
-        process.request(request, cancel)
+        process.request_with_timeout(request, cancel, timeout)
     }
     fn unexpected(&self, response: HelperResponse) -> Error {
         match response {
@@ -669,7 +705,7 @@ impl ClientProcess {
         Ok(id)
     }
     fn request(&mut self, request: HelperRequest, cancel: &CancelToken) -> Result<HelperResponse> {
-        self.request_with_timeout(request, cancel, Duration::from_secs(30))
+        self.request_with_timeout(request, cancel, REQUEST_TIMEOUT)
     }
     fn request_with_timeout(
         &mut self,

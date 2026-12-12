@@ -36,6 +36,10 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+5", "Expand / collapse Reflog panel"),
     ("Alt+Up / Alt+Down", "Previous / next file"),
     ("Ctrl+Up / Ctrl+Down", "Previous / next hunk"),
+    (
+        "Ctrl+Shift+Up / Ctrl+Shift+Down",
+        "Previous / next review thread",
+    ),
     ("Ctrl+- / Ctrl++", "Smaller / larger text"),
     (
         "Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4",
@@ -157,6 +161,9 @@ impl Fastdiff {
         for (key, next) in [(Key::ArrowUp, false), (Key::ArrowDown, true)] {
             if consume(context, Modifiers::ALT, key) {
                 tab.navigate_file(next);
+            }
+            if consume(context, ctrl_shift, key) {
+                tab.navigate_thread(next);
             }
             if consume(context, ctrl, key)
                 && let Some(presentation) = &mut tab.presentation

@@ -2,7 +2,7 @@ use crate::{Error, OpenTarget, PROTOCOL_VERSION, Result, read_frame, write_frame
 use base64::{Engine, engine::general_purpose::STANDARD};
 use fastdiff_core::{
     CancelToken, DiffDocument, FileChange, GitPath, ImageSource, PullRequestSpec,
-    PullRequestStatus, ReflogList, ReflogRequest, Repository, TextDocument, View,
+    PullRequestStatus, ReflogList, ReflogRequest, Repository, ReviewThreads, TextDocument, View,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -31,6 +31,9 @@ pub enum HelperRequest {
         view: View,
     },
     PullRequest {
+        spec: PullRequestSpec,
+    },
+    ReviewThreads {
         spec: PullRequestSpec,
     },
     CurrentBranch,
@@ -92,6 +95,9 @@ pub enum HelperResponse {
     },
     PullRequest {
         status: PullRequestStatus,
+    },
+    ReviewThreads {
+        review: ReviewThreads,
     },
     Document {
         document: TextDocument,
@@ -443,6 +449,9 @@ fn execute(
         HelperRequest::PullRequest { spec } => repository
             .pull_request(&spec, token)
             .map(|status| HelperResponse::PullRequest { status }),
+        HelperRequest::ReviewThreads { spec } => repository
+            .review_threads(&spec, token)
+            .map(|review| HelperResponse::ReviewThreads { review }),
         HelperRequest::CommittedDocument { commit, path } => repository
             .committed_text(&commit, &path, token)
             .map(|document| HelperResponse::Document { document }),

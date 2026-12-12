@@ -34,6 +34,7 @@ fn worker() -> Worker {
             pending: Mutex::new(Pending::default()),
             events: Mutex::new(VecDeque::new()),
             active: Mutex::new(CancelToken::default()),
+            yielding: AtomicBool::new(false),
             latest_search_id: std::sync::atomic::AtomicU64::new(0),
             foreground: AtomicBool::new(true),
             stopped: AtomicBool::new(false),
@@ -202,4 +203,16 @@ fn current_search_publishes_request_id_and_keeps_the_event_queue_bounded() {
         assert!(matches!(event, Event::Search { request_id, hits, .. }
             if request_id == 17 + offset as u64 && hits == vec![0]));
     }
+}
+
+#[test]
+fn loading_review_threads_gives_way_to_any_request() {
+    let worker = worker();
+    let token = activate_yielding(&worker.shared).unwrap();
+    worker.search(1, 1, "needle".into());
+    assert!(token.is_cancelled());
+    assert!(
+        activate_yielding(&worker.shared).is_none(),
+        "the request goes first"
+    );
 }

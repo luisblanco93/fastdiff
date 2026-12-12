@@ -28,6 +28,7 @@ pub(super) fn row_button(
     selected: bool,
     expanded: bool,
     theme: bool,
+    comments: usize,
 ) -> Response {
     let response = ui
         .push_id((row.file.is_some(), &row.key), |ui| {
@@ -79,7 +80,11 @@ pub(super) fn row_button(
         }
         let text_left = icon.right() + 7.0;
         let badge = file.map(status_badge).unwrap_or("");
-        let badge_width = if badge.is_empty() { 0.0 } else { 35.0 };
+        let badge_width = if badge.is_empty() && comments == 0 {
+            0.0
+        } else {
+            35.0
+        };
         let label_rect = Rect::from_min_max(
             pos2(text_left, rect.top()),
             pos2(
@@ -105,6 +110,21 @@ pub(super) fn row_button(
                 galley,
                 color,
             );
+        // Pull request files have no status badge, so the count takes its place.
+        if comments > 0 {
+            let count = ui.painter().text(
+                pos2(rect.right() - 6.0, rect.center().y),
+                Align2::RIGHT_CENTER,
+                comments,
+                font.clone(),
+                color,
+            );
+            let bubble = Rect::from_center_size(
+                pos2(count.left() - 10.0, rect.center().y),
+                Vec2::splat(11.0),
+            );
+            comment_icon(ui, bubble, icon_color);
+        }
         if !badge.is_empty() {
             let status = &crate::theme::active(ui.ctx()).app_theme().status;
             let badge_color = file
@@ -146,7 +166,7 @@ pub(super) fn status_badge(file: &FileChange) -> &'static str {
     }
 }
 
-fn disclosure(ui: &Ui, center: Pos2, expanded: bool, color: Color32) {
+pub(crate) fn disclosure(ui: &Ui, center: Pos2, expanded: bool, color: Color32) {
     let points = if expanded {
         [
             center + vec2(-3.5, -2.0),
@@ -240,6 +260,28 @@ impl PullRequestGlyph {
             _ => Self::Draft,
         }
     }
+}
+
+/// A speech bubble: an outlined box with a tail at the lower left.
+pub(crate) fn comment_icon(ui: &Ui, rect: Rect, color: Color32) {
+    let (left, right) = (rect.left() + 0.5, rect.right() - 0.5);
+    let (top, bottom) = (rect.top() + 1.0, rect.bottom() - 3.0);
+    ui.painter().add(egui::Shape::closed_line(
+        vec![
+            pos2(left + 1.0, top),
+            pos2(right - 1.0, top),
+            pos2(right, top + 1.0),
+            pos2(right, bottom - 1.0),
+            pos2(right - 1.0, bottom),
+            pos2(left + 5.0, bottom),
+            pos2(left + 2.5, bottom + 2.5),
+            pos2(left + 2.5, bottom),
+            pos2(left + 1.0, bottom),
+            pos2(left, bottom - 1.0),
+            pos2(left, top + 1.0),
+        ],
+        Stroke::new(1.1, color),
+    ));
 }
 
 /// A pull request: two branch dots joined on the left, a third on the right whose line bends

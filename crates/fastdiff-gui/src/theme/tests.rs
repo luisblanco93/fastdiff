@@ -156,6 +156,47 @@ fn every_theme_meets_the_contrast_thresholds() {
                 3.0,
             );
         }
+        for (state, resolved) in [("open", false), ("resolved", true)] {
+            let card = theme.review_card(resolved);
+            let strong = visuals.strong_text_color();
+            let body = visuals.widgets.open.text_color();
+            for (name, color, background) in [
+                ("author on header", strong, card.header),
+                ("author on hovered header", strong, card.header_hovered),
+                ("fact on header", card.fact, card.header),
+                ("fact on hovered header", card.fact, card.header_hovered),
+                ("link on header", card.accent, card.header),
+                ("fact on card", card.fact, card.fill),
+                ("link on hovered header", card.accent, card.header_hovered),
+                ("link on card", card.accent, card.fill),
+                ("body on card", body, card.fill),
+                ("inline code on card", strong, card.code),
+                ("initial on its circle", strong, card.avatar),
+                ("outdated label on header", card.outdated, card.header),
+                (
+                    "outdated label on hovered header",
+                    card.outdated,
+                    card.header_hovered,
+                ),
+            ] {
+                check(theme, &format!("{state} {name}"), color, background, 4.5);
+            }
+        }
+        let card = theme.review_card(false);
+        check(
+            theme,
+            "reply connector on card",
+            card.connector,
+            card.fill,
+            3.0,
+        );
+        check(
+            theme,
+            "open card border on code",
+            theme.review_card(false).border,
+            code.surface,
+            3.0,
+        );
         check(
             theme,
             "selection text on selection fill",

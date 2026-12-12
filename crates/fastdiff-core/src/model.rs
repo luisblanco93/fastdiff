@@ -148,6 +148,51 @@ pub struct PullRequestStatus {
     pub info: PullRequestInfo,
 }
 
+/// The review threads of a pull request, and what is known to be wrong with them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewThreads {
+    pub threads: Vec<ReviewThread>,
+    /// Why no thread could be loaded.
+    pub unavailable: Option<String>,
+    /// There are more threads than these.
+    pub incomplete: bool,
+    /// GitHub has newer commits than the ones shown, so lines may not match.
+    pub stale: bool,
+}
+
+/// A discussion about one line, a range of lines, or a whole file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewThread {
+    pub path: String,
+    /// The commented line in the current diff; `None` when outdated or about the whole file.
+    pub line: Option<usize>,
+    /// The first line of a commented range.
+    pub start_line: Option<usize>,
+    /// The line when the comment was written.
+    pub original_line: Option<usize>,
+    /// `line` counts in the old version of the file.
+    pub old_side: bool,
+    pub whole_file: bool,
+    pub resolved: bool,
+    pub outdated: bool,
+    /// The code an outdated thread was written on, with diff prefixes.
+    pub excerpt: Vec<String>,
+    pub url: String,
+    /// Never empty. Replies all answer the first one.
+    pub comments: Vec<ReviewComment>,
+    /// How many comments GitHub has, which can be more than `comments`.
+    pub total_comments: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewComment {
+    pub author: String,
+    /// Markdown.
+    pub body: String,
+    /// ISO 8601 in UTC.
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffDocument {
     pub comparisons: Vec<Comparison>,

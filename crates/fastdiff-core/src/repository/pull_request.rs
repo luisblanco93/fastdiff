@@ -48,6 +48,12 @@ pub(super) struct Remote {
     slug: Option<String>,
 }
 
+impl Remote {
+    pub(super) fn into_slug(self) -> Option<String> {
+        self.slug
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GhPullRequest {
@@ -278,7 +284,11 @@ impl Repository {
     }
 
     /// Reads configured remotes only; no network access.
-    fn pull_request_remote(&self, spec: &PullRequestSpec, cancel: &CancelToken) -> Result<Remote> {
+    pub(super) fn pull_request_remote(
+        &self,
+        spec: &PullRequestSpec,
+        cancel: &CancelToken,
+    ) -> Result<Remote> {
         let remotes = self.remote_urls(cancel)?;
         // A copy is only reachable through its link, never through `--pr`, so its tab must not
         // match a later `--pr 5` from the same folder.
@@ -502,7 +512,7 @@ fn parse_gh_details(json: &[u8], number: u64) -> Option<GhPullRequest> {
 
 /// Text shown in the tab: control characters (including newlines) become spaces and the length
 /// is bounded.
-fn clean(text: &str) -> String {
+pub(super) fn clean(text: &str) -> String {
     let text: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })

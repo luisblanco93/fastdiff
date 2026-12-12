@@ -180,12 +180,22 @@ pub(super) fn anchor_index(lines: &[DisplayLine], anchor: &DisplayLine) -> usize
             }
             (DisplayLine::Fold { start: old, .. }, DisplayLine::Fold { start, .. }) => old == start,
             (DisplayLine::Limit { .. }, DisplayLine::Limit { .. }) => true,
+            (
+                DisplayLine::Thread { index: old, part },
+                DisplayLine::Thread { index, part: new },
+            ) => old == index && part == new,
+            (DisplayLine::ThreadGroup { .. }, DisplayLine::ThreadGroup { .. }) => true,
             _ => false,
         })
         .or_else(|| match anchor {
             DisplayLine::Source { row: old, .. } => lines
                 .iter()
                 .position(|line| matches!(line, DisplayLine::Source { row, .. } if row == old)),
+            // A card that became shorter: stay at its first row.
+            DisplayLine::Thread { index: old, .. } => lines
+                .iter()
+                .position(|line| matches!(line, DisplayLine::Thread { index, .. } if index == old))
+                .or(Some(0)),
             _ => None,
         })
         .unwrap_or_else(|| lines.len().saturating_sub(1))

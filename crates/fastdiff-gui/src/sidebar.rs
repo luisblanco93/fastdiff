@@ -1,7 +1,7 @@
 //! Changed-file hierarchy. Git path bytes are identities; display strings never select files.
 use egui::{Id, Key, Modifiers, Ui};
 use fastdiff_core::{FileChange, GitPath};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod icons;
@@ -13,7 +13,8 @@ use model::{NodeIdentity, TreeRow};
 #[cfg(test)]
 use paint::status_badge;
 pub(crate) use paint::{
-    PullRequestGlyph, document_icon, folder_icon, pull_request_icon, pull_request_state_icon,
+    PullRequestGlyph, comment_icon, disclosure, document_icon, folder_icon, pull_request_icon,
+    pull_request_state_icon,
 };
 use paint::{row_button, search_field};
 
@@ -25,6 +26,8 @@ pub struct TreeView<'a> {
     pub files: &'a [FileChange],
     pub selected: Option<&'a GitPath>,
     pub theme: bool,
+    /// Review threads per file path.
+    pub comments: Option<&'a HashMap<Vec<u8>, usize>>,
 }
 
 pub(crate) type RowMenu<'a> = dyn FnMut(&mut Ui, &FileChange) + 'a;
@@ -131,6 +134,7 @@ impl FileTree {
             files,
             selected,
             theme,
+            comments: None,
         };
         self.show_with_menu(ui, view, filter, None)
     }
@@ -148,6 +152,7 @@ impl FileTree {
             files,
             selected,
             theme,
+            comments,
         } = view;
         search_field(ui, filter);
         self.rows(filter);
@@ -180,7 +185,20 @@ impl FileTree {
                 let expanded = !filter.is_empty() || !self.collapsed.contains(&row.key);
                 let file = row.file.and_then(|index| files.get(index));
                 let selected = file.is_some_and(|file| Some(&file.path) == selected);
-                let response = row_button(ui, &row, file, selected, expanded, theme);
+                let count = file
+                    .zip(comments)
+                    .and_then(|(file, comments)| comments.get(&file.path.0))
+                    .copied()
+                    .unwrap_or(0);
+                let response = row_button(ui, &row, file, selected, expanded, theme, count);
+                let response = if count > 0 {
+                    response.on_hover_text(format!(
+                        "{count} review thread{}",
+                        if count == 1 { "" } else { "s" }
+                    ))
+                } else {
+                    response
+                };
                 if let (Some(menu), Some(file)) = (menu.as_deref_mut(), file) {
                     response.context_menu(|ui| menu(ui, file));
                 }

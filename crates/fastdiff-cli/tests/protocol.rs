@@ -1075,7 +1075,7 @@ fn reflog_paging_protocol_serializes_full_boundary_and_rejects_extra_request_fie
         serde_json::from_str::<HelperRequest>(r#"{"type":"reflog_snapshot"}"#).unwrap(),
         HelperRequest::ReflogSnapshot
     ));
-    assert_eq!(PROTOCOL_VERSION, 6);
+    assert_eq!(PROTOCOL_VERSION, 7);
 }
 
 #[test]
@@ -1123,6 +1123,16 @@ fn pull_request_round_trips_through_the_helper_and_rejects_invalid_specs() {
         response(&mut child).response,
         HelperResponse::Error { .. }
     ));
+    // A remote outside GitHub has no review threads, and that is not a problem to report.
+    let spec = PullRequestSpec {
+        repository: None,
+        number: 1,
+    };
+    send(&mut child, 6, HelperRequest::ReviewThreads { spec });
+    let HelperResponse::ReviewThreads { review } = response(&mut child).response else {
+        panic!("expected review threads")
+    };
+    assert_eq!(review, fastdiff_core::ReviewThreads::default());
     // The pull request version of a file is read from its head commit.
     let head = status.files[0].committed.as_ref().unwrap().head.clone();
     let path = status.files[0].path.clone();
@@ -1226,4 +1236,78 @@ fn real_helper_round_trips_a_nearly_full_image_and_reports_limits_per_request() 
     let backend = fastdiff_cli::Backend::discover(&request).unwrap();
     assert!(!backend.has_repository());
     assert_eq!(backend.image(&source, &cancel).unwrap().bytes, before);
+}
+
+/// Answers with two pages, and records how it was called.
+#[cfg(unix)]
+const FAKE_GH: &str = r#"#!/bin/sh
+printf '%s\n' "$*" >> "$FASTDIFF_GH_LOG"
+thread() {
+  printf '{"isResolved":false,"isOutdated":false,"path":"a.rs","line":%s,"startLine":null,"originalLine":1,"diffSide":"RIGHT","subjectType":"LINE","comments":{"totalCount":1,"nodes":[{"author":{"login":"ana"},"body":"why?","createdAt":"2026-12-10T09:00:00Z","url":"https://github.com/o/r/pull/1#r","diffHunk":""}]}}' "$1"
+}
+page() {
+  printf '{"data":{"repository":{"pullRequest":{"headRefOid":"newer","reviewThreads":{"pageInfo":%s,"nodes":[' "$1"
+  thread "$2"
+  printf ']}}}}}'
+}
+case "$*" in
+  *number=2*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+  *after=next*) page '{"hasNextPage":false,"endCursor":null}' 2 ;;
+  *) page '{"hasNextPage":true,"endCursor":"next"}' 1 ;;
+esac
+"#;
+
+#[cfg(unix)]
+#[test]
+fn review_threads_come_from_every_github_page_and_failures_are_explained() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = repository();
+    let root = directory.path();
+    let origin = "https://github.com/o/r.git";
+    git(root, &["remote", "add", "origin", origin]);
+    let commands = tempfile::tempdir().unwrap();
+    let gh = commands.path().join("gh");
+    fs::write(&gh, FAKE_GH).unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    let log = commands.path().join("gh.log");
+    let path = format!(
+        "{}:{}",
+        commands.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fastdiff"))
+        .arg("--helper")
+        .arg(root)
+        .env("PATH", path)
+        .env("FASTDIFF_GH_LOG", &log)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut load = |id, number| {
+        let spec = PullRequestSpec {
+            repository: None,
+            number,
+        };
+        send(&mut child, id, HelperRequest::ReviewThreads { spec });
+        let HelperResponse::ReviewThreads { review } = response(&mut child).response else {
+            panic!("expected review threads")
+        };
+        review
+    };
+    let review = load(1, 1);
+    let lines: Vec<_> = review.threads.iter().map(|thread| thread.line).collect();
+    assert_eq!(lines, [Some(1), Some(2)]);
+    assert_eq!(review.threads[0].comments[0].body, "why?");
+    // The fetched head is not the one GitHub reports.
+    assert!(review.stale && !review.incomplete && review.unavailable.is_none());
+    let calls = fs::read_to_string(log).unwrap();
+    assert!(calls.contains("--hostname github.com"));
+    assert!(calls.contains("-f owner=o -f name=r -F number=1"));
+    let failed = load(2, 2);
+    assert!(failed.threads.is_empty() && !failed.stale);
+    assert!(failed.unavailable.unwrap().contains("Not Found (HTTP 404)"));
+    send(&mut child, 3, HelperRequest::Shutdown);
+    assert!(wait_for_exit(&mut child).success());
 }

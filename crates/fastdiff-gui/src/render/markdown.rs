@@ -104,7 +104,11 @@ fn preview_sizes(font_size: f32) -> (f32, f32, f32) {
 /// (H2 to H6 use Body); Monospace keeps its family so code stays monospaced. Plain text takes the
 /// color of an open control: the Default theme's own text color suits labels but is too dim to
 /// read pages of, and in the other themes the two are the same.
-fn apply_preview_style(style: &mut egui::Style, font_size: f32, family: Option<egui::FontFamily>) {
+pub(super) fn apply_preview_style(
+    style: &mut egui::Style,
+    font_size: f32,
+    family: Option<egui::FontFamily>,
+) {
     let (body, mono, heading) = preview_sizes(font_size);
     for (text_style, size) in [
         (egui::TextStyle::Body, body),
@@ -144,7 +148,10 @@ pub(crate) fn is_local_link(url: &str) -> bool {
 
 /// Drops `OpenUrl` commands at or after `first_new` whose URL is not openable, so the system
 /// never opens them, and returns the first dropped one that names a local file.
-fn take_local_link(commands: &mut Vec<egui::OutputCommand>, first_new: usize) -> Option<String> {
+pub(super) fn take_local_link(
+    commands: &mut Vec<egui::OutputCommand>,
+    first_new: usize,
+) -> Option<String> {
     let mut local = None;
     let mut index = 0;
     commands.retain(|command| {

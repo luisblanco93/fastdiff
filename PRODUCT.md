@@ -26,7 +26,7 @@ A compact desktop viewer that opens from a terminal or coding agent, accepts the
 - Launch with `dff` from the active repository, or pass a repository or text-file path.
 - Opening another repository adds a tab in the existing app.
 - WSL opens the Windows GUI by default; repository and document reads stay in the Linux helper. Native Linux viewing is also supported.
-- Ordinary launch and review stay offline. Unpushed comparisons use local upstream refs and never fetch. Only opening or refreshing a pull request fetches, with Git, into private `refs/fastdiff/` refs, or into one of the last 3 private copies of repositories opened by link without a local clone.
+- Ordinary launch and review stay offline. Unpushed comparisons use local upstream refs and never fetch. Only opening or refreshing a pull request uses the network: it reads details and review comments with the GitHub CLI and fetches, with Git, into private `refs/fastdiff/` refs, or into one of the last 3 private copies of repositories opened by link without a local clone.
 - Files refresh as they change. Users navigate through the file tree, filename filter, text search, keyboard shortcuts, files, and hunks.
 
 ## Capabilities and Constraints
@@ -34,7 +34,7 @@ A compact desktop viewer that opens from a terminal or coding agent, accepts the
 The collapsible HEAD Reflog shows local events independently of the selected diff; arrow keys scroll source panes. See [usage](docs/usage.md) for controls and theme options, and [helper compatibility](docs/architecture.md#helper-boundary) for binary pairing.
 
 - Git views: All, Unstaged, Staged, and Unpushed. All includes pre-existing changes and nonignored untracked files.
-- Pull request tabs: `dff --pr 123`, a pull request link, or the + button in the tab strip opens a GitHub pull request's changed files read-only, with its title, state, and branches when the GitHub CLI is available. A link also opens from a folder without a clone of its repository.
+- Pull request tabs: `dff --pr 123`, a pull request link, or the + button in the tab strip opens a GitHub pull request's changed files read-only, with its title, state, branches, and review comments when the GitHub CLI is available. A link also opens from a folder without a clone of its repository.
 - Side-by-side and unified diffs, collapsible context, repository tabs, and searchable full-file viewing.
 - Source selection and copying, complete long-line horizontal scrolling, and adjustable font size.
 - Review is read-only: no editing, staging, reverting, checkpoints, chat connections, or review approvals. Git cannot attribute changes to a particular agent.

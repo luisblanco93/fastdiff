@@ -16,6 +16,7 @@ mod responsive;
 pub(crate) mod selection;
 #[cfg(test)]
 mod selection_tests;
+pub(crate) mod threads;
 use cells::draw_row;
 pub(crate) use interaction::configure_clicks;
 use responsive::{HorizontalOffsets, anchor_index, smooth_offset};
@@ -34,9 +35,26 @@ pub enum Side {
 #[derive(Clone, Debug)]
 pub enum DisplayLine {
     Comparison(usize),
-    Source { row: usize, side: Side },
-    Fold { start: usize, end: usize },
-    Limit { omitted: usize },
+    Source {
+        row: usize,
+        side: Side,
+    },
+    Fold {
+        start: usize,
+        end: usize,
+    },
+    Limit {
+        omitted: usize,
+    },
+    /// One row of the block the thread's card covers.
+    Thread {
+        index: usize,
+        part: usize,
+    },
+    /// One row of the bar that opens the threads without a line in this diff.
+    ThreadGroup {
+        part: usize,
+    },
 }
 
 pub struct DiffPresentation {
@@ -54,6 +72,7 @@ pub struct DiffPresentation {
     narrow: bool,
     pub(crate) selection: selection::Selection,
     pub(crate) search_hits: Vec<usize>,
+    pub(crate) threads: threads::Threads,
 }
 
 impl DiffPresentation {
@@ -79,6 +98,37 @@ impl DiffPresentation {
             narrow: false,
             selection: selection::Selection::default(),
             search_hits: Vec::new(),
+            threads: Default::default(),
+        }
+    }
+
+    /// Shows `threads` in this file's diff. The code in view stays where it is, also when the
+    /// threads arrive after the diff.
+    pub(crate) fn set_threads(
+        &mut self,
+        threads: &[Arc<crate::review_comments::ReviewThread>],
+        version: usize,
+    ) {
+        self.threads = self.threads.replaced_by(threads, &self.document, version);
+        if self.scroll_y > 0.0 {
+            self.rebuild_in_place(self.font_size + 5.0);
+        } else {
+            self.rebuild();
+        }
+    }
+
+    /// Rebuilds after cards changed size, keeping the row at the top of the view where it is.
+    fn rebuild_in_place(&mut self, row_height: f32) {
+        let top = (self.scroll_y / row_height) as usize;
+        let fraction = self.scroll_y % row_height;
+        let anchor = self.lines.get(top).cloned();
+        self.rebuild();
+        if let Some(anchor) = anchor {
+            let index = anchor_index(&self.lines, &anchor);
+            if index != top {
+                self.scroll_y = index as f32 * row_height + fraction;
+                self.pending_scroll = Some(self.scroll_y);
+            }
         }
     }
 
@@ -89,6 +139,7 @@ impl DiffPresentation {
         self.font_size = previous.font_size;
         self.horizontal = previous.horizontal;
         self.horizontal.arrow_targets = [None; 2];
+        self.threads = previous.threads.moved_to(&self.document);
         self.rebuild();
         self.scroll_y = previous.scroll_y;
         self.pending_scroll = Some(self.scroll_y);
@@ -132,6 +183,12 @@ impl DiffPresentation {
     }
 
     pub fn rebuild(&mut self) {
+        if !self.threads.items.is_empty() {
+            let context = self.threads.unfolded_context(&self.document);
+            let lines = make_lines_in(&self.document, &context, self.unified, &self.expanded);
+            self.lines = self.threads.insert_into(lines).into();
+            return;
+        }
         self.lines = if self.expanded.is_empty() {
             Arc::clone(if self.unified {
                 &self.document.unified_lines
@@ -268,10 +325,16 @@ impl DiffPresentation {
         if let Some(offset) = self.pending_scroll.take() {
             area = area.vertical_scroll_offset(offset);
         }
+        if self.threads.is_measured()
+            && let Some(id) = self.threads.reveal.take()
+        {
+            self.jump = self.threads.reveal_line(&self.lines, id);
+        }
         if let Some(jump) = self.jump.take() {
             area = area.vertical_scroll_offset(jump as f32 * row_height);
         }
         let mut expand = None;
+        let mut threads_changed = false;
         let mut cells = Vec::new();
         let output = area.show_rows(ui, row_height, self.lines.len(), |ui, visible| {
             let width = ui.available_width();
@@ -297,8 +360,45 @@ impl DiffPresentation {
                 }
             }
             let offsets = self.horizontal.active(self.unified);
+            threads_changed |= self
+                .threads
+                .measure(ui, width, row_height, font_size, self.unified);
+            let first = visible.start;
             for index in visible {
                 match &self.lines[index] {
+                    // The card is drawn once, over all its rows, from the first visible one.
+                    DisplayLine::Thread {
+                        index: thread,
+                        part,
+                    } => {
+                        let top = ui.cursor().min - egui::vec2(0.0, *part as f32 * row_height);
+                        if *part == 0 || index == first {
+                            threads_changed |= self.threads.draw(
+                                ui,
+                                active.code_palette(),
+                                *thread,
+                                top,
+                                width,
+                                row_height,
+                                font_size,
+                                self.unified,
+                            );
+                        }
+                        ui.add_space(row_height);
+                    }
+                    DisplayLine::ThreadGroup { part } => {
+                        let top = ui.cursor().min - egui::vec2(0.0, *part as f32 * row_height);
+                        if *part == 0 || index == first {
+                            threads_changed |= self.threads.draw_group(
+                                ui,
+                                active.code_palette(),
+                                top,
+                                width,
+                                row_height,
+                            );
+                        }
+                        ui.add_space(row_height);
+                    }
                     DisplayLine::Comparison(comparison) => {
                         ui.add_sized(
                             [width, row_height],
@@ -381,6 +481,12 @@ impl DiffPresentation {
             self.expanded.insert(start);
             self.rebuild();
         }
+        if threads_changed {
+            self.rebuild_in_place(row_height);
+            // Lay the frame out again with the new rows instead of showing the old ones.
+            ui.ctx().request_discard("review thread rows changed");
+            ui.ctx().request_repaint();
+        }
         ui.is_visible()
             && !ui.is_sizing_pass()
             && marker.is_some_and(|marker| {
@@ -406,6 +512,16 @@ pub(crate) fn make_lines(
     unified: bool,
     expanded: &HashSet<usize>,
 ) -> Vec<DisplayLine> {
+    make_lines_in(document, &document.context, unified, expanded)
+}
+
+/// `context` marks the rows that may be folded away.
+fn make_lines_in(
+    document: &PreparedDocument,
+    context: &[bool],
+    unified: bool,
+    expanded: &HashSet<usize>,
+) -> Vec<DisplayLine> {
     if document.is_document {
         return (0..document.rows.len())
             .map(|row| DisplayLine::Source {
@@ -416,7 +532,7 @@ pub(crate) fn make_lines(
     }
     let mut lines = Vec::with_capacity(document.rows.len() + document.document.comparisons.len());
     let mut comparison = None;
-    for visible in visible_rows(&document.context, expanded) {
+    for visible in visible_rows(context, expanded) {
         match visible {
             VisibleRow::Fold { start, end } => lines.push(DisplayLine::Fold { start, end }),
             VisibleRow::Source(row) => {
