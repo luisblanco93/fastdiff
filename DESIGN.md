@@ -243,7 +243,7 @@ Compact and utilitarian: small, unadorned, every state legible.
 - **Default:** transparent, Chrome Text label, truncated between 48px and 180px. Tabs with the same name add as many parent folders as it takes to tell them apart, in small weak text capped at 140px.
 - **Active:** Chrome Tab fill, Chrome Strong label, and an icon and 2px underline in the tab kind's color: teal for a repository, amber for a file, blue for a pull request.
 - **Close:** a drawn ✕ inside a 24px target, always present; weak on inactive tabs until the tab is hovered. On the ✕ itself it goes halfway from Chrome Text to Chrome Strong, never to full white. Focus draws a 2px-radius ring.
-- **Open a pull request (+):** a 24px target with a drawn plus after the last tab. Weak until hovered, focused, or open; it opens a small popover under it with one text field ("Paste a pull request link or number"), an inline error in the error color, and a weak line naming the repository it fetches into. Enter submits; Esc or a click outside closes. The popover is a floating element, so it may carry egui's popup shadow.
+- **Open a pull request (+):** a 24px target with a drawn plus after the last tab. Weak until hovered, focused, or open; it opens a small popover under it with one text field ("Paste a pull request link or number"), an inline error in the error color, and a weak line naming the repository a bare number means (or just "Enter to open"). A link works in any tab; a number in a tab with no repository shows the inline error. Enter submits; Esc or a click outside closes. The popover is a floating element, so it may carry egui's popup shadow.
 - **Window controls:** UI −, zoom percentage, UI +, and Help sit at the right end of the tab row.
 
 ### Toolbar buttons

@@ -259,6 +259,24 @@ fn pull_request_is_opened_by_number_or_link_and_rejects_conflicting_options() {
     let restored: OpenRequest = serde_json::from_value(json).unwrap();
     assert_eq!(restored.pull_request, spec(Some("octo/repo"), 12));
 
+    // The WSL helper gets the link, so it can open a private copy where it runs.
+    let helper = |args: &[&str]| match parse(args.iter().map(OsString::from)).unwrap() {
+        Command::Helper {
+            repository,
+            target,
+            pull_request,
+        } => (repository, target, pull_request),
+        _ => panic!("expected helper"),
+    };
+    let (repository, _, pull_request) = helper(&[
+        "--helper",
+        "/not/a/repo",
+        "https://github.com/octo/repo/pull/3/files",
+    ]);
+    assert_eq!(repository, "/not/a/repo");
+    assert_eq!(pull_request, spec(Some("octo/repo"), 3));
+    assert_eq!(helper(&["--helper", "/repo"]).2, None);
+
     for args in [
         vec!["--pr"],
         vec!["--pr", "0"],

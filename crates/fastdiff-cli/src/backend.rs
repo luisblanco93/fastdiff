@@ -20,8 +20,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A pull request fetch crosses the network, so it may take longer than local Git work.
-const PULL_REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
+/// A pull request crosses the network in four steps (details, default branch, fetch, and the
+/// contents of changed files), each limited to 180 s by the core. Staying above their sum makes a
+/// slow download end with the core's notice instead of a helper timeout.
+const PULL_REQUEST_TIMEOUT: Duration = Duration::from_secs(4 * 180 + 30);
 
 /// The bytes of one image. `path` is the canonical path, set only for a `File` source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +55,7 @@ impl Backend {
                 wsl,
                 &request.repository,
                 request.target,
+                request.pull_request.as_ref(),
                 cancel,
             )?));
         }
@@ -73,8 +76,12 @@ impl Backend {
                 .into_owned();
             return Ok(Self::Document { repository, root });
         }
-        let repository = Repository::discover_with_cancel(&request.repository, cancel)
-            .map_err(|error| Error::Backend(error.to_string()))?;
+        // A link to another repository opens a private copy when this one has no matching remote.
+        let repository = match &request.pull_request {
+            Some(spec) => Repository::discover_for_pull_request(&request.repository, spec, cancel),
+            None => Repository::discover_with_cancel(&request.repository, cancel),
+        }
+        .map_err(|error| Error::Backend(error.to_string()))?;
         let root = repository.root().to_string_lossy().into_owned();
         Ok(Self::Local { repository, root })
     }
@@ -358,12 +365,13 @@ impl HelperClient {
         repository: &str,
         cancel: &CancelToken,
     ) -> Result<Self> {
-        Self::spawn_wsl_target(target, repository, OpenTarget::Repository, cancel)
+        Self::spawn_wsl_target(target, repository, OpenTarget::Repository, None, cancel)
     }
     pub fn spawn_wsl_target(
         target: &WslTarget,
         repository: &str,
         kind: OpenTarget,
+        pull_request: Option<&PullRequestSpec>,
         cancel: &CancelToken,
     ) -> Result<Self> {
         target.validate()?;
@@ -380,6 +388,15 @@ impl HelperClient {
         ]);
         if kind == OpenTarget::Document {
             command.arg("--document");
+        }
+        // The helper decides between this folder and a private copy, so it needs the link.
+        // The link is fully validated GitHub text; `--pr` numbers need no argument.
+        if let Some(PullRequestSpec {
+            repository: Some(slug),
+            number,
+        }) = pull_request
+        {
+            command.arg(format!("https://github.com/{slug}/pull/{number}"));
         }
         Self::from_command(command, cancel)
     }

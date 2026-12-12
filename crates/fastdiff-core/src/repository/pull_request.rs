@@ -41,7 +41,7 @@ impl From<Error> for Failure {
 
 type Step<T> = std::result::Result<T, Failure>;
 
-struct Remote {
+pub(super) struct Remote {
     name: String,
     is_origin: bool,
     /// `owner/repo` when the remote is a GitHub repository.
@@ -224,6 +224,9 @@ impl Repository {
             )));
         }
         let merge_base = parse_commit_id(&checked(output)?)?;
+        if self.copy.is_some() {
+            self.fetch_changed_contents(&merge_base, &head, number, cancel)?;
+        }
         let mut metadata = ReviewMetadata::default();
         let files = self.committed_changes(&merge_base, &head, &mut metadata, cancel)?;
         self.remember_filter_overrides(&metadata);
@@ -241,12 +244,9 @@ impl Repository {
     ) -> Step<(String, String)> {
         let head_ref = format!("refs/fastdiff/pull/{number}/head");
         let base_ref = format!("refs/fastdiff/pull/{number}/base");
-        let mut command = git_command(&self.root);
-        // An empty refmap stops Git from also updating remote-tracking branches. The overrides
-        // keep the fetch from running hooks or background maintenance in the repository.
+        let mut command = self.network_command();
+        // An empty refmap stops Git from also updating remote-tracking branches.
         command
-            .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c"])
-            .arg(format!("core.hooksPath={NULL_DEVICE}"))
             .args([
                 "fetch",
                 "--quiet",
@@ -261,8 +261,9 @@ impl Repository {
         let output = run_network(command, SMALL_OUTPUT_LIMIT, cancel, NETWORK_TIMEOUT)?;
         if !output.status.success() || output.timed_out {
             return Err(Failure::Unavailable(format!(
-                "Pull request #{number} unavailable: fetching from {remote} {}",
-                failure_reason(&output)
+                "Pull request #{number} unavailable: fetching from {} {}",
+                self.remote_label(remote),
+                self.failure_reason(&output)
             )));
         }
         match (
@@ -279,6 +280,9 @@ impl Repository {
     /// Reads configured remotes only; no network access.
     fn pull_request_remote(&self, spec: &PullRequestSpec, cancel: &CancelToken) -> Result<Remote> {
         let remotes = self.remote_urls(cancel)?;
+        // A copy is only reachable through its link, never through `--pr`, so its tab must not
+        // match a later `--pr 5` from the same folder.
+        let copy = self.copy.is_some();
         let Some(repository) = &spec.repository else {
             let (name, url) = remotes
                 .iter()
@@ -290,46 +294,114 @@ impl Repository {
                 })?;
             return Ok(Remote {
                 name: name.clone(),
-                is_origin: true,
+                is_origin: !copy,
                 slug: github_slug(url).map(|(owner, repo)| format!("{owner}/{repo}")),
             });
         };
-        let (owner, repo) = repository.split_once('/').unwrap_or_default();
-        let matches = |url: &str| {
-            github_slug(url).is_some_and(|(found_owner, found_repo)| {
-                found_owner.eq_ignore_ascii_case(owner) && found_repo.eq_ignore_ascii_case(repo)
-            })
-        };
-        let found = remotes
-            .iter()
-            .filter(|(_, url)| matches(url))
-            .min_by_key(|(name, _)| name != DEFAULT_REMOTE);
-        let (name, _) = found.ok_or_else(|| {
+        if copy {
+            // Created from the link, so `origin` is the repository; tests point it elsewhere.
+            let url = remotes
+                .iter()
+                .find(|(name, _)| name == DEFAULT_REMOTE)
+                .map(|(_, url)| url.as_str())
+                .unwrap_or_default();
+            return Ok(Remote {
+                name: DEFAULT_REMOTE.into(),
+                is_origin: false,
+                slug: github_slug(url).map(|(owner, repo)| format!("{owner}/{repo}")),
+            });
+        }
+        find_remote(&remotes, repository).ok_or_else(|| {
             Error::PullRequest(format!(
-                "This repository has no remote for {owner}/{repo}. Open the pull request from a clone of {owner}/{repo}, or add it with git remote add."
+                "This repository has no remote for {repository}. Open the pull request from a clone of {repository}, or add it with git remote add."
             ))
-        })?;
-        Ok(Remote {
-            name: name.clone(),
-            is_origin: name == DEFAULT_REMOTE,
-            slug: Some(format!("{owner}/{repo}")),
         })
     }
 
+    /// Downloads the contents of every changed file in one batch. Without this, Git would fetch
+    /// missing contents one at a time while the diff is computed, outside the time limit.
+    fn fetch_changed_contents(
+        &self,
+        merge_base: &str,
+        head: &str,
+        number: u64,
+        cancel: &CancelToken,
+    ) -> Step<()> {
+        let mut command = self.network_command();
+        command
+            .args([
+                "diff",
+                "--shortstat",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+            ])
+            .arg(merge_base)
+            .arg(head);
+        let output = run_network(command, SMALL_OUTPUT_LIMIT, cancel, NETWORK_TIMEOUT)?;
+        if !output.status.success() || output.timed_out {
+            return Err(Failure::Unavailable(format!(
+                "Pull request #{number} unavailable: downloading the changed files {}",
+                self.failure_reason(&output)
+            )));
+        }
+        Ok(())
+    }
+
+    /// A Git command for the network. Its overrides keep it from running hooks or background
+    /// maintenance in the repository; a copy also never opens a credential window.
+    fn network_command(&self) -> Command {
+        let mut command = git_command(&self.root);
+        command
+            .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c"])
+            .arg(format!("core.hooksPath={NULL_DEVICE}"));
+        if self.copy.is_some() {
+            // No credential or passphrase window: an editor's terminal exports GIT_ASKPASS, and
+            // empty values stop Git and ssh from using any askpass program.
+            command
+                .args(["-c", "core.askPass="])
+                .env("GCM_INTERACTIVE", "never")
+                .env("GIT_ASKPASS", "")
+                .env("SSH_ASKPASS", "")
+                .env("SSH_ASKPASS_REQUIRE", "never");
+        }
+        command
+    }
+
+    /// What a notice calls the remote: the repository for a copy, otherwise the remote's name.
+    fn remote_label(&self, remote: &str) -> String {
+        match &self.copy {
+            Some(copy) => copy.slug.clone(),
+            None => remote.to_owned(),
+        }
+    }
+
+    /// Why a network command failed, for the end of a notice sentence.
+    fn failure_reason(&self, output: &GitOutput) -> String {
+        let reason = if output.timed_out {
+            format!("timed out after {} s", NETWORK_TIMEOUT.as_secs())
+        } else {
+            format!("failed: {}", summarize(&output.stderr))
+        };
+        match &self.copy {
+            Some(copy) if output.timed_out => format!(
+                "{reason}. {} may be too large to download here: clone it and open the link from the clone.",
+                copy.slug
+            ),
+            Some(copy) => format!(
+                "{reason}. Check the link; for a private repository run gh auth login, or sign in with Git. Repository: {}.",
+                copy.slug
+            ),
+            None => reason,
+        }
+    }
+
     /// `git remote -v` applies `url.<base>.insteadOf` rewrites, unlike the raw config.
-    fn remote_urls(&self, cancel: &CancelToken) -> Result<Vec<(String, String)>> {
+    pub(super) fn remote_urls(&self, cancel: &CancelToken) -> Result<Vec<(String, String)>> {
         let mut command = git_command(&self.root);
         command.args(["remote", "-v"]);
         let bytes = checked(run(command, SMALL_OUTPUT_LIMIT, cancel)?)?;
-        let text = String::from_utf8_lossy(&bytes);
-        Ok(text
-            .lines()
-            .filter_map(|line| {
-                let (name, rest) = line.split_once('\t')?;
-                let url = rest.strip_suffix(" (fetch)")?;
-                (!name.starts_with('-')).then(|| (name.to_owned(), url.to_owned()))
-            })
-            .collect())
+        Ok(parse_remote_urls(&String::from_utf8_lossy(&bytes)))
     }
 
     /// Details are optional: a missing or unauthenticated `gh` never fails the open.
@@ -371,13 +443,14 @@ impl Repository {
                 return Ok(branch.to_owned());
             }
         }
-        let mut command = git_command(&self.root);
+        let mut command = self.network_command();
         command.args(["ls-remote", "--symref", remote, "HEAD"]);
         let output = run_network(command, SMALL_OUTPUT_LIMIT, cancel, NETWORK_TIMEOUT)?;
         if !output.status.success() || output.timed_out {
             return Err(Failure::Unavailable(format!(
-                "Pull request unavailable: reading the default branch of {remote} {}",
-                failure_reason(&output)
+                "Pull request unavailable: reading the default branch of {} {}",
+                self.remote_label(remote),
+                self.failure_reason(&output)
             )));
         }
         let text = String::from_utf8_lossy(&output.stdout);
@@ -409,19 +482,22 @@ impl Repository {
     }
 }
 
+/// The fetch URL of each remote in `git remote -v` output. A partial clone appends its filter,
+/// as in `origin\thttps://example.test/r.git (fetch) [blob:none]`.
+fn parse_remote_urls(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (name, rest) = line.split_once('\t')?;
+            let (url, _) = rest.split_once(" (fetch)")?;
+            (!name.starts_with('-')).then(|| (name.to_owned(), url.to_owned()))
+        })
+        .collect()
+}
+
 fn parse_gh_details(json: &[u8], number: u64) -> Option<GhPullRequest> {
     serde_json::from_slice::<GhPullRequest>(json)
         .ok()
         .filter(|details| details.number == number)
-}
-
-/// Why a network command failed, for the end of a notice sentence.
-fn failure_reason(output: &GitOutput) -> String {
-    if output.timed_out {
-        format!("timed out after {} s", NETWORK_TIMEOUT.as_secs())
-    } else {
-        format!("failed: {}", summarize(&output.stderr))
-    }
 }
 
 /// Text shown in the tab: control characters (including newlines) become spaces and the length
@@ -444,10 +520,11 @@ fn clean(text: &str) -> String {
 /// One line of Git's error output, bounded for display in a notice.
 fn summarize(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
-    let line = text
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = lines.clone().next();
+    let line = lines
+        .find(|line| line.starts_with("fatal:"))
+        .or(first)
         .unwrap_or("no details from Git");
     line.chars().take(300).collect()
 }
@@ -458,6 +535,25 @@ fn is_github_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+/// The remote for `repository` (`owner/repo`, any case); `origin` wins over other matches.
+pub(super) fn find_remote(remotes: &[(String, String)], repository: &str) -> Option<Remote> {
+    let (owner, repo) = repository.split_once('/').unwrap_or_default();
+    let matches = |url: &str| {
+        github_slug(url).is_some_and(|(found_owner, found_repo)| {
+            found_owner.eq_ignore_ascii_case(owner) && found_repo.eq_ignore_ascii_case(repo)
+        })
+    };
+    let (name, _) = remotes
+        .iter()
+        .filter(|(_, url)| matches(url))
+        .min_by_key(|(name, _)| name != DEFAULT_REMOTE)?;
+    Some(Remote {
+        name: name.clone(),
+        is_origin: name == DEFAULT_REMOTE,
+        slug: Some(format!("{owner}/{repo}")),
+    })
 }
 
 /// The `owner/repo` of a GitHub remote URL (HTTPS, `git@github.com:`, or `ssh://`).
@@ -555,6 +651,17 @@ mod tests {
         ] {
             assert_eq!(slug(url), None, "{url}");
         }
+
+        let listing = "origin\thttps://github.com/o/r.git (fetch) [blob:none]\n\
+            origin\thttps://github.com/o/r.git (push)\n\
+            up stream\tgit@github.com:o/r.git (fetch)\n";
+        assert_eq!(
+            parse_remote_urls(listing),
+            [
+                ("origin".to_owned(), "https://github.com/o/r.git".to_owned()),
+                ("up stream".to_owned(), "git@github.com:o/r.git".to_owned()),
+            ]
+        );
 
         let json = br#"{"number":7,"title":"Fix it","author":{"login":"octo","is_bot":false},
             "state":"OPEN","isDraft":true,"baseRefName":"main","headRefName":"fix","url":"https://example.test"}"#;

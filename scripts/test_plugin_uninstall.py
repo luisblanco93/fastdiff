@@ -30,6 +30,11 @@ class UninstallTests(unittest.TestCase):
         self.module_runtime = patch.object(lifecycle, "runtime", runtime)
         self.module_runtime.start()
         self.addCleanup(self.module_runtime.stop)
+        # Uninstall also cleans the cache folder, so keep it away from the real one.
+        self.cache_home = self.root.parent / "cache-home"
+        environment = patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.cache_home), "HOME": str(self.cache_home)})
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def test_removes_owned_install_and_preserves_unrelated_files(self):
         self.install()
@@ -225,6 +230,61 @@ class UninstallTests(unittest.TestCase):
         self.assertIn("symlink or junction", output.getvalue())
         self.assertEqual(sorted(path.name for path in state.iterdir()), ["endpoint.json", "instance.lock"])
         self.assertEqual([path.name for path in self.root.iterdir()], ["run"])
+
+    def make_pull_request_copy(self, cache: Path) -> Path:
+        """A copy as Git leaves it: nested folders and read-only object files."""
+        objects = cache / "octo" / "repo" / ".git" / "objects" / "pack"
+        objects.mkdir(parents=True)
+        pack = objects / "pack-1.pack"
+        pack.write_bytes(b"pack")
+        pack.chmod(0o444)
+        (cache / "lock").write_bytes(b"")
+        return cache / "octo" / "repo"
+
+    def test_uninstall_removes_pull_request_copies_and_leaves_other_cache_files(self):
+        self.install()
+        other = self.cache_home / "fastdiff" / "other" / "keep.txt"
+        other.parent.mkdir(parents=True)
+        other.write_text("keep")
+        unrelated = self.cache_home / "notes.txt"
+        unrelated.write_text("keep")
+        cache = self.cache_home / "fastdiff" / "pull-requests"
+        self.make_pull_request_copy(cache)
+        lifecycle.uninstall("linux", self.root)
+        self.assertFalse(cache.exists())
+        self.assertEqual(other.read_text(), "keep")
+        self.assertEqual(unrelated.read_text(), "keep")
+
+    def test_uninstall_removes_the_emptied_cache_folder_and_ignores_a_relative_xdg_cache_home(self):
+        self.install()
+        cache = self.cache_home / ".cache" / "fastdiff" / "pull-requests"
+        self.make_pull_request_copy(cache)
+        with patch.dict(os.environ, {"XDG_CACHE_HOME": "relative"}):
+            lifecycle.uninstall("linux", self.root)
+        self.assertFalse((self.cache_home / ".cache" / "fastdiff").exists())
+        self.assertTrue((self.cache_home / ".cache").is_dir())
+
+    def test_windows_uninstall_removes_the_cache_under_the_data_root(self):
+        self.windows_install()
+        cache = self.root / "cache" / "pull-requests"
+        self.make_pull_request_copy(cache)
+        self.windows_uninstall()
+        self.assertFalse(self.root.exists())
+
+    @unittest.skipIf(os.name == "nt", "Creating symlinks requires Windows privileges")
+    def test_uninstall_leaves_a_redirected_cache_in_place(self):
+        self.install()
+        target = self.root.parent / "elsewhere"
+        target.mkdir()
+        (target / "keep.txt").write_text("keep")
+        cache = self.cache_home / "fastdiff" / "pull-requests"
+        cache.parent.mkdir(parents=True)
+        cache.symlink_to(target, target_is_directory=True)
+        with patch("sys.stderr", new_callable=io.StringIO) as output:
+            lifecycle.uninstall("linux", self.root)
+        self.assertIn("symlink or junction", output.getvalue())
+        self.assertEqual((target / "keep.txt").read_text(), "keep")
+        self.assertTrue(cache.is_symlink())
 
     def test_non_windows_uninstall_never_removes_a_run_directory(self):
         self.install()

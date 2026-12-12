@@ -124,6 +124,7 @@ pub fn run_helper<R: Read, W: Write + Send + 'static>(
     run_helper_with_stop(
         repository,
         OpenTarget::Repository,
+        None,
         &mut input,
         output,
         Arc::new(AtomicBool::new(false)),
@@ -131,20 +132,33 @@ pub fn run_helper<R: Read, W: Write + Send + 'static>(
 }
 
 pub fn run_stdio_helper(repository: &str) -> Result<()> {
-    run_stdio_helper_target(repository, OpenTarget::Repository)
+    run_stdio_helper_target(repository, OpenTarget::Repository, None)
 }
 
-pub fn run_stdio_helper_target(repository: &str, target: OpenTarget) -> Result<()> {
+/// `pull_request` is the link the tab was opened from; its repository may need a private copy.
+pub fn run_stdio_helper_target(
+    repository: &str,
+    target: OpenTarget,
+    pull_request: Option<PullRequestSpec>,
+) -> Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     let output = std::io::stdout();
     crate::pipe::nonblocking(&output)?;
     let output = crate::pipe::CancellablePipe::writer(output, stop.clone());
-    run_helper_with_stop(repository, target, std::io::stdin().lock(), output, stop)
+    run_helper_with_stop(
+        repository,
+        target,
+        pull_request,
+        std::io::stdin().lock(),
+        output,
+        stop,
+    )
 }
 
 fn run_helper_with_stop<R: Read, W: Write + Send + 'static>(
     repository: &str,
     target: OpenTarget,
+    pull_request: Option<PullRequestSpec>,
     mut input: R,
     output: W,
     stop: Arc<AtomicBool>,
@@ -152,6 +166,7 @@ fn run_helper_with_stop<R: Read, W: Write + Send + 'static>(
     let repository = Arc::new(CachedRepository {
         path: repository.into(),
         target,
+        pull_request,
         repository: Mutex::new(None),
     });
     let writer = Arc::new(Mutex::new(output));
@@ -273,6 +288,7 @@ impl Drop for HelperJobs {
 
 struct CachedRepository {
     target: OpenTarget,
+    pull_request: Option<PullRequestSpec>,
     path: String,
     repository: Mutex<Option<Repository>>,
 }
@@ -311,8 +327,13 @@ impl CachedRepository {
         } else {
             path
         };
-        let repository = Repository::discover_with_cancel(path, token)
-            .map_err(|error| Error::Backend(error.to_string()))?;
+        let repository = match &self.pull_request {
+            Some(spec) if self.target == OpenTarget::Repository => {
+                Repository::discover_for_pull_request(path, spec, token)
+            }
+            _ => Repository::discover_with_cancel(path, token),
+        }
+        .map_err(|error| Error::Backend(error.to_string()))?;
         *cached = Some(repository.clone());
         Ok(repository)
     }
