@@ -161,7 +161,7 @@ A neutral gray chrome frame around a cool-slate code surface, with desaturated m
 - **Gutter Fog** (#757F8F): Line numbers and diff markers.
 - **Chrome Panel** (#1B1B1B): Panels, toolbar, status bar.
 - **Chrome Control** (#3C3C3C) / **Chrome Hover** (#464646): Control fill at rest and on hover; also hairlines and the active-tab fill.
-- **Chrome Text** (#8C8C8C) / **Chrome Button Text** (#B4B4B4) / **Chrome Strong** (#FFFFFF): Labels and status text, button and tree-row text, and emphasized text.
+- **Chrome Text** (#8C8C8C) / **Chrome Button Text** (#B4B4B4) / **Chrome Strong** (#FFFFFF): Labels and status text, button and tree-row text, and emphasized text. The Markdown preview draws its text in #D2D2D2, because Chrome Text is too dim to read pages of.
 - **Chrome Selection** (#005C80) / **Chrome Focus** (#C0DEFF): Selected control or tree row fill, and the focus ring and active-tab underline.
 
 ### Optional theme palette

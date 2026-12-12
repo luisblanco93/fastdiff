@@ -101,7 +101,9 @@ fn preview_sizes(font_size: f32) -> (f32, f32, f32) {
 }
 
 /// Scales the preview text styles in `style`. Body and Heading switch to `family` when given
-/// (H2 to H6 use Body); Monospace keeps its family so code stays monospaced.
+/// (H2 to H6 use Body); Monospace keeps its family so code stays monospaced. Plain text takes the
+/// color of an open control: the Default theme's own text color suits labels but is too dim to
+/// read pages of, and in the other themes the two are the same.
 fn apply_preview_style(style: &mut egui::Style, font_size: f32, family: Option<egui::FontFamily>) {
     let (body, mono, heading) = preview_sizes(font_size);
     for (text_style, size) in [
@@ -120,6 +122,8 @@ fn apply_preview_style(style: &mut egui::Style, font_size: f32, family: Option<e
         }
     }
     style.spacing.item_spacing.y += PREVIEW_BLOCK_SPACING;
+    let widgets = &mut style.visuals.widgets;
+    widgets.noninteractive.fg_stroke.color = widgets.open.text_color();
 }
 
 /// Whether a link destination names a local file rather than a URL: it has no scheme. A single
@@ -761,12 +765,18 @@ mod tests {
     }
 
     #[test]
-    fn preview_style_changes_only_the_text_sizes_and_block_spacing() {
+    fn preview_style_changes_only_text_sizes_block_spacing_and_text_color() {
         let mut style = egui::Style::default();
         let family = style.text_styles[&egui::TextStyle::Body].family.clone();
         let small = style.text_styles[&egui::TextStyle::Small].clone();
         let spacing = style.spacing.item_spacing;
+        let text_color = style.visuals.text_color();
         apply_preview_style(&mut style, 13.0, None);
+        assert_ne!(style.visuals.text_color(), text_color);
+        assert_eq!(
+            style.visuals.text_color(),
+            style.visuals.widgets.open.text_color()
+        );
         let (body, mono, heading) = preview_sizes(13.0);
         assert_eq!(style.text_styles[&egui::TextStyle::Body].size, body);
         assert_eq!(style.text_styles[&egui::TextStyle::Body].family, family);

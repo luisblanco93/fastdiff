@@ -92,6 +92,26 @@ fn quoted_len(text: &str) -> Option<usize> {
     None
 }
 
+/// Decodes the common escapes of a double-quoted string and leaves the others as written.
+fn unescaped(inner: &str) -> String {
+    let mut decoded = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            decoded.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some(escaped @ ('"' | '\\' | '/')) => decoded.push(escaped),
+            Some('n') => decoded.push('\n'),
+            Some('t') => decoded.push('\t'),
+            Some(other) => decoded.extend(['\\', other]),
+            None => decoded.push('\\'),
+        }
+    }
+    decoded
+}
+
 /// Text without the quotes around it, if one quoted string is all it holds.
 fn unquoted(text: &str) -> String {
     if quoted_len(text) != Some(text.len()) {
@@ -99,7 +119,7 @@ fn unquoted(text: &str) -> String {
     }
     let inner = &text[1..text.len() - 1];
     if text.starts_with('"') {
-        inner.replace("\\\"", "\"")
+        unescaped(inner)
     } else {
         inner.replace("''", "'")
     }
@@ -120,9 +140,13 @@ fn split_key(line: &str) -> Option<(String, &str)> {
     (!key.is_empty()).then(|| (unquoted(key), rest[colon + 1..].trim()))
 }
 
-/// A value's first line without the comment after it.
+/// A value's first line without the comment after it. A ` #` in a list, a map, or a string that
+/// closes on a later line may be content, so those keep the whole line.
 fn without_comment(value: &str) -> &str {
     let quoted = quoted_len(value).unwrap_or(0);
+    if quoted == 0 && value.starts_with(['"', '\'', '[', '{']) {
+        return value;
+    }
     let rest = &value[quoted..];
     if rest.starts_with('#') {
         return &value[..quoted];
@@ -133,10 +157,15 @@ fn without_comment(value: &str) -> &str {
 
 /// Reads a value from the source after its key and the lines below it.
 fn parse_value(first: &str, below: &[&str]) -> Value {
+    // In an open string or a nested block scalar, a line that starts with `#` is content.
+    let keeps_hashes = (first.starts_with(['"', '\'']) && quoted_len(first).is_none())
+        || below
+            .iter()
+            .any(|line| line.contains(": |") || line.contains(": >"));
     let join = |first: &str| {
         std::iter::once(first)
             .chain(below.iter().map(|line| line.trim()))
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .filter(|line| !line.is_empty() && (keeps_hashes || !line.starts_with('#')))
             .collect::<Vec<_>>()
             .join(" ")
     };
@@ -233,8 +262,6 @@ pub(crate) fn show_table(ui: &mut egui::Ui, rows: &[Row]) {
     let width = ui.available_width();
     let key_width = key_column_width(ui, rows, width);
     let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
-    // Body text is too dim for whole paragraphs on the inline code background.
-    let nested_color = ui.visuals().widgets.inactive.text_color();
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for (index, row) in rows.iter().enumerate() {
@@ -243,7 +270,7 @@ pub(crate) fn show_table(ui: &mut egui::Ui, rows: &[Row]) {
             let key = egui::RichText::new(&row.key).strong();
             let value = match &row.value {
                 Value::Text(text) => egui::RichText::new(text),
-                Value::Nested(source) => egui::RichText::new(source).code().color(nested_color),
+                Value::Nested(source) => egui::RichText::new(source).code(),
             };
             let key_height = show_cell(ui, (index, "key"), min, key_width, key);
             let value_height = show_cell(ui, (index, "value"), value_min, width - key_width, value);
@@ -279,7 +306,7 @@ mod tests {
         let (rows, blocks) = split_document(
             "---\n# note\nname: x # why\nurl: \"http://a.io/#b\" # c\n'it''s': 'it''s'\nempty:\n\
              colors:\n  # dark\n  ink: \"#181B21\"\n\n  moss: \"#1B372A\"\ntags:\n- a\n- b\n\
-             flow: [a, b]\nlong: one\n  two\nfolded: >-\n  one\n  # two\nliteral: |\n  a\n  b\n---\n\n# Title\n",
+             flow: [\"a #b\", c]\nopen: \"see #1\n  #2\"\npath: \"C:\\\\new \\\"x\\\"\"\nlong: one\n  two\nfolded: >-\n  one\n  # two\nliteral: |\n  a\n  b\n---\n\n# Title\n",
         );
         assert_eq!(
             rows,
@@ -290,7 +317,9 @@ mod tests {
                 text("empty", ""),
                 nested("colors", "ink: \"#181B21\" moss: \"#1B372A\""),
                 nested("tags", "- a - b"),
-                nested("flow", "[a, b]"),
+                nested("flow", "[\"a #b\", c]"),
+                text("open", "see #1 #2"),
+                text("path", "C:\\new \"x\""),
                 text("long", "one two"),
                 text("folded", "one # two"),
                 text("literal", "a\nb"),
