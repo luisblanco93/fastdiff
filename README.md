@@ -71,7 +71,7 @@ dff . --view staged      # review staged changes
 dff notes.txt            # read a text file
 ```
 
-The default **All** view lists each path once and labels its Unpushed, Staged, and Unstaged comparisons separately. Binary files, conflicts, and oversized changes show an explanation when a text diff cannot be displayed. Full controls and limits are in the [usage guide](docs/usage.md).
+The default **All** view lists each path once and labels its Unpushed, Staged, and Unstaged comparisons separately. Changed images (PNG, JPEG, GIF, WebP, BMP, ICO) show Before and After pictures, and `fastdiff logo.png` opens a picture. Other binary files, conflicts, and oversized changes show an explanation when a text diff cannot be displayed. Full controls and limits are in the [usage guide](docs/usage.md).
 
 <details>
 <summary>More commands and keyboard shortcuts</summary>

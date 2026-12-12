@@ -8,7 +8,7 @@ mod launch;
 mod pipe;
 
 pub use args::{Command, HELP, OpenRequest, OpenTarget, WslTarget, parse};
-pub use backend::{Backend, HelperClient};
+pub use backend::{Backend, HelperClient, ImageData};
 pub use frame::{MAX_MESSAGE_BYTES, read_frame, write_frame};
 pub use helper::{
     HelperRequest, HelperResponse, RequestEnvelope, ResponseEnvelope, run_helper, run_stdio_helper,
@@ -27,7 +27,7 @@ pub const COLOR_THEMES: [&str; 6] = [
     "github-light",
 ];
 
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 pub const READY_MESSAGE: &str = "FASTDIFF_ACCEPTED";
 
 #[derive(Debug, thiserror::Error)]

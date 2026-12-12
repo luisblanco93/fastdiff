@@ -21,6 +21,7 @@ fn legacy_from_text(text: &str, cancel: &CancelToken) -> PreparedDocument {
                 label: "Full file".into(),
                 patch: String::new(),
                 summary: None,
+                images: None,
                 rows,
             }],
         },

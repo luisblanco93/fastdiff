@@ -37,6 +37,8 @@ fn toolbar_needs_two_rows(width: f32, searching: bool) -> bool {
 }
 
 mod highlight;
+#[cfg(test)]
+mod image_tests;
 mod markdown;
 mod markdown_links;
 #[cfg(test)]
@@ -997,55 +999,80 @@ impl Fastdiff {
                 if presentation.unified && !self.preferences.unified && !tab.document_mode {
                     ui.small("Unified · narrow window");
                 }
-                for comparison in &presentation.document.document.comparisons {
+                let pictures = &presentation.document.images;
+                for (index, comparison) in presentation
+                    .document
+                    .document
+                    .comparisons
+                    .iter()
+                    .enumerate()
+                {
+                    // A comparison with pictures shows them instead of the binary summary.
+                    if pictures.get(index).is_some_and(|images| !images.is_empty()) {
+                        continue;
+                    }
                     if let Some(summary) = &comparison.summary {
                         ui.label(format!("{}: {summary}", comparison.label));
                     }
                 }
-                if let Some(crate::render::DisplayLine::Limit { omitted }) =
-                    presentation.lines.last()
-                {
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        format!("Rendering limited to 100,000 rows; {omitted} rows omitted"),
+                let has_images = presentation.document.has_images();
+                let has_rows = !presentation.document.rows.is_empty();
+                if has_images {
+                    crate::render::image::show(
+                        ui,
+                        ("images", tab.id, &markdown_path),
+                        &presentation.document,
+                        presentation.unified,
+                        has_rows,
                     );
                 }
-                let marker = self.benchmark.marker(&TabLocus::new(
-                    &tab.request,
-                    &tab.root,
-                    tab.selected.as_ref(),
-                    tab.view,
-                ));
-                // A pending benchmark marker is only drawn by the source view.
-                let display = if markdown_eligible && marker.is_none() {
-                    tab.markdown.resolve(&presentation.document)
-                } else {
-                    MarkdownDisplay::Source
-                };
-                if display == MarkdownDisplay::TooLarge {
-                    ui.colored_label(ui.visuals().warn_fg_color, MARKDOWN_LIMIT_NOTICE);
-                }
-                if display == MarkdownDisplay::Rendered {
-                    // The id omits the document, so a reload keeps the scroll position.
-                    let link = tab.markdown.show(
-                        ui,
-                        ("markdown", tab.id, &markdown_path),
-                        self.preferences.font_size,
-                    );
-                    link_request = link.and_then(|link| tab.link_request(&link));
-                } else {
-                    let marker_visible = presentation.show_tracked(
-                        ui,
-                        egui::Id::new((
-                            "diff",
-                            tab.id,
-                            Arc::as_ptr(&presentation.document),
-                            tab.view as u8,
-                        )),
-                        self.preferences.font_size,
-                        marker,
-                    );
-                    self.benchmark.rendered(marker_visible);
+                // A picture-only document has nothing left for the text view to draw.
+                if !has_images || has_rows {
+                    if let Some(crate::render::DisplayLine::Limit { omitted }) =
+                        presentation.lines.last()
+                    {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            format!("Rendering limited to 100,000 rows; {omitted} rows omitted"),
+                        );
+                    }
+                    let marker = self.benchmark.marker(&TabLocus::new(
+                        &tab.request,
+                        &tab.root,
+                        tab.selected.as_ref(),
+                        tab.view,
+                    ));
+                    // A pending benchmark marker is only drawn by the source view.
+                    let display = if markdown_eligible && marker.is_none() {
+                        tab.markdown.resolve(&presentation.document)
+                    } else {
+                        MarkdownDisplay::Source
+                    };
+                    if display == MarkdownDisplay::TooLarge {
+                        ui.colored_label(ui.visuals().warn_fg_color, MARKDOWN_LIMIT_NOTICE);
+                    }
+                    if display == MarkdownDisplay::Rendered {
+                        // The id omits the document, so a reload keeps the scroll position.
+                        let link = tab.markdown.show(
+                            ui,
+                            ("markdown", tab.id, &markdown_path),
+                            self.preferences.font_size,
+                        );
+                        link_request = link.and_then(|link| tab.link_request(&link));
+                    } else {
+                        let marker_visible = presentation.show_tracked(
+                            ui,
+                            egui::Id::new((
+                                "diff",
+                                tab.id,
+                                Arc::as_ptr(&presentation.document),
+                                tab.view as u8,
+                            )),
+                            self.preferences.font_size,
+                            marker,
+                        );
+                        self.benchmark.rendered(marker_visible);
+                    }
                 }
             } else if tab.loading {
                 ui.centered_and_justified(|ui| {
@@ -1294,8 +1321,19 @@ impl Fastdiff {
                         ui.separator();
                     }
                 }
+                // A picture has no source text to copy.
+                let has_pictures = tab.presentation.as_ref().is_some_and(|presentation| {
+                    presentation
+                        .document
+                        .images
+                        .get(tab.comparison)
+                        .is_some_and(|images| !images.is_empty())
+                });
                 for (label, source) in [("Copy patch", false), ("Copy source", true)] {
-                    if ui.button(label).clicked() {
+                    if ui
+                        .add_enabled(!(source && has_pictures), egui::Button::new(label))
+                        .clicked()
+                    {
                         tab.copy_comparison(ui.ctx(), source);
                         ui.close();
                     }

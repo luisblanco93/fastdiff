@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod cache;
+pub(crate) mod image;
 mod memory;
 mod watch;
 use cache::PreparedCache;
@@ -71,6 +72,11 @@ pub struct PreparedDocument {
     pub side_lines: Arc<[DisplayLine]>,
     pub unified_lines: Arc<[DisplayLine]>,
     pub(crate) long_line_checkpoints: Vec<LineCheckpoint>,
+    /// Pictures per comparison; empty for a text document.
+    pub images: Vec<image::ComparisonImages>,
+    /// Some picture could not be read; an explicit refresh (F5) reads it again.
+    pub(crate) retry_images: bool,
+    pub(crate) image_key: Option<image::ImageKey>,
 }
 
 impl PreparedDocument {
@@ -125,6 +131,9 @@ impl PreparedDocument {
             side_lines: Arc::from([]),
             unified_lines: Arc::from([]),
             long_line_checkpoints: Vec::new(),
+            images: Vec::new(),
+            retry_images: false,
+            image_key: None,
         };
         prepared.side_lines = make_lines(&prepared, false, &Default::default()).into();
         prepared.unified_lines = make_lines(&prepared, true, &Default::default()).into();
@@ -164,6 +173,7 @@ impl PreparedDocument {
                     label: "Full file".into(),
                     patch: String::new(),
                     summary: None,
+                    images: None,
                     rows: source_rows,
                 }],
             },
@@ -179,10 +189,17 @@ impl PreparedDocument {
             } else {
                 checkpoints
             },
+            images: Vec::new(),
+            retry_images: false,
+            image_key: None,
         };
         prepared.side_lines = make_lines(&prepared, true, &Default::default()).into();
         prepared.unified_lines = Arc::clone(&prepared.side_lines);
         prepared
+    }
+
+    pub fn has_images(&self) -> bool {
+        self.images.iter().any(|images| !images.is_empty())
     }
 
     pub(crate) fn line_checkpoints(&self, row: usize) -> &[LineCheckpoint] {
@@ -808,7 +825,7 @@ fn run_with_discovery(
                 }
                 if current_document
                     .as_ref()
-                    .is_some_and(|document| document.is_document)
+                    .is_some_and(|document| document.is_document || document.retry_images)
                 {
                     current_document = None;
                 }
@@ -903,6 +920,12 @@ fn run_with_discovery(
                             && !token.is_cancelled()
                         {
                             Arc::clone(current)
+                        } else if document.comparisons.iter().any(|c| c.images.is_some()) {
+                            // Pictures are fetched and decoded here; they never enter the cache.
+                            match image::prepare_diff(&backend, document, &context, &token) {
+                                Some(prepared) => Arc::new(prepared),
+                                None => continue,
+                            }
                         } else if let Some(cached) =
                             prepared_cache.get(view, &file, &document, &token)
                         {
@@ -1084,65 +1107,78 @@ fn run_with_discovery(
                 // A document that cannot be read still gets its watcher, so a file that appears
                 // later is noticed by events and not only by the poll.
                 watcher_deadline.get_or_insert_with(|| Instant::now() + WATCHER_DEFER_LIMIT);
-                match backend.document(path, &token) {
-                    Ok(text) if !token.is_cancelled() => {
-                        emit(
-                            &shared,
-                            &context,
-                            Event::Availability {
-                                generation,
-                                available: true,
-                            },
-                        );
-                        emit(
-                            &shared,
-                            &context,
-                            Event::DocumentPath {
-                                generation,
-                                path: text.path.clone(),
-                            },
-                        );
-                        let document = if let Some(current) = &current_document
-                            && current.is_document
-                            && current.document.comparisons[0]
-                                .rows
-                                .iter()
-                                .map(|row| row.right.as_str())
-                                .eq(text.text.lines())
-                        {
-                            Arc::clone(current)
-                        } else {
-                            let large = text.text.len() >= memory::TRIM_THRESHOLD_BYTES;
-                            let prepared =
-                                PreparedDocument::from_text(text.path, text.text, &token);
-                            if large {
-                                memory::release_freed_memory();
-                            }
-                            Arc::new(prepared)
-                        };
-                        if token.is_cancelled() {
-                            continue;
-                        }
-                        current_document = Some(Arc::clone(&document));
-                        emit(
-                            &shared,
-                            &context,
-                            Event::Diff {
-                                generation,
-                                document,
-                            },
-                        );
-                        first_diff_shown = true;
-                    }
-                    Err(error) if !token.is_cancelled() => emit(
+                if fastdiff_core::is_image_path(path) {
+                    first_diff_shown |= image::poll_document(
+                        &backend,
+                        path,
+                        generation,
                         &shared,
                         &context,
-                        Event::Error {
-                            generation,
-                            message: error.to_string(),
-                        },
-                    ),
-                    _ => {}
+                        &token,
+                        &mut current_document,
+                    );
+                } else {
+                    match backend.document(path, &token) {
+                        Ok(text) if !token.is_cancelled() => {
+                            emit(
+                                &shared,
+                                &context,
+                                Event::Availability {
+                                    generation,
+                                    available: true,
+                                },
+                            );
+                            emit(
+                                &shared,
+                                &context,
+                                Event::DocumentPath {
+                                    generation,
+                                    path: text.path.clone(),
+                                },
+                            );
+                            let document = if let Some(current) = &current_document
+                                && current.is_document
+                                && current.image_key.is_none()
+                                && current.document.comparisons[0]
+                                    .rows
+                                    .iter()
+                                    .map(|row| row.right.as_str())
+                                    .eq(text.text.lines())
+                            {
+                                Arc::clone(current)
+                            } else {
+                                let large = text.text.len() >= memory::TRIM_THRESHOLD_BYTES;
+                                let prepared =
+                                    PreparedDocument::from_text(text.path, text.text, &token);
+                                if large {
+                                    memory::release_freed_memory();
+                                }
+                                Arc::new(prepared)
+                            };
+                            if token.is_cancelled() {
+                                continue;
+                            }
+                            current_document = Some(Arc::clone(&document));
+                            emit(
+                                &shared,
+                                &context,
+                                Event::Diff {
+                                    generation,
+                                    document,
+                                },
+                            );
+                            first_diff_shown = true;
+                        }
+                        Err(error) if !token.is_cancelled() => emit(
+                            &shared,
+                            &context,
+                            Event::Error {
+                                generation,
+                                message: error.to_string(),
+                            },
+                        ),
+                        _ => {}
+                    }
                 }
                 if token.is_cancelled() || backend.needs_reconnect() {
                     continue;
@@ -1441,6 +1477,7 @@ mod tests {
                 label: "Unstaged".into(),
                 patch: String::new(),
                 summary: None,
+                images: None,
                 rows: vec![fastdiff_core::DiffRow {
                     kind: fastdiff_core::RowKind::Addition,
                     old_number: None,
@@ -1814,6 +1851,152 @@ mod tests {
             panic!("Expected missing-file error");
         };
         assert_eq!(generation, 0);
+    }
+
+    #[test]
+    fn image_documents_follow_edits_and_never_reuse_a_text_document() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("logo.png");
+        ::image::RgbaImage::new(10, 6).save(&path).unwrap();
+        let worker = Worker::spawn(
+            OpenRequest {
+                target: OpenTarget::Document,
+                repository: path.to_string_lossy().into_owned(),
+                file: None,
+                view: View::All,
+                wsl: None,
+                theme: false,
+                color_theme: None,
+            },
+            egui::Context::default(),
+        );
+        let size = |document: &PreparedDocument| match &document.images[0].after {
+            Some(image::ImageContent::Loaded(loaded)) => (loaded.width, loaded.height),
+            _ => panic!("expected a decoded picture"),
+        };
+        let diff = |event: Event| match event {
+            Event::Diff { document, .. } => document,
+            _ => panic!("Expected a document"),
+        };
+        let first = diff(wait_event(&worker, 0, |event| {
+            matches!(event, Event::Diff { .. })
+        }));
+        assert!(first.is_document && first.images[0].single && first.rows.is_empty());
+        assert_eq!(size(&first), (10, 6));
+        // Unchanged bytes keep the prepared document through the next poll.
+        let second = diff(wait_event(&worker, 0, |event| {
+            matches!(event, Event::Diff { .. })
+        }));
+        assert!(Arc::ptr_eq(&first, &second));
+        ::image::RgbaImage::new(20, 12).save(&path).unwrap();
+        let edited = diff(wait_event(
+            &worker,
+            0,
+            |event| matches!(event, Event::Diff { document, .. } if !Arc::ptr_eq(document, &first)),
+        ));
+        assert_eq!(size(&edited), (20, 12));
+        // An empty text file has no rows either, but it is not the picture.
+        let text = directory.path().join("empty.txt");
+        std::fs::write(&text, "").unwrap();
+        worker.document(1, text.to_string_lossy().into_owned(), View::All);
+        let text = diff(wait_event(
+            &worker,
+            1,
+            |event| matches!(event, Event::Diff { document, .. } if document.image_key.is_none()),
+        ));
+        assert!(text.images.is_empty() && !text.has_images());
+    }
+
+    #[test]
+    fn changed_pictures_are_fetched_per_side_and_a_failing_side_spares_the_other() {
+        let directory = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let output = ProcessCommand::new("git")
+                .args(args)
+                .current_dir(directory.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.invalid"]);
+        let path = directory.path().join("logo.png");
+        ::image::RgbaImage::new(10, 6).save(&path).unwrap();
+        git(&["add", "logo.png"]);
+        git(&["commit", "-qm", "picture"]);
+        ::image::RgbaImage::new(20, 12).save(&path).unwrap();
+        let worker = Worker::spawn(
+            OpenRequest {
+                target: OpenTarget::Repository,
+                repository: directory.path().to_string_lossy().into_owned(),
+                file: None,
+                view: View::All,
+                wsl: None,
+                theme: false,
+                color_theme: None,
+            },
+            egui::Context::default(),
+        );
+        worker.refresh(1, View::All);
+        let Event::Status { files, .. } =
+            wait_event(&worker, 1, |event| matches!(event, Event::Status { .. }))
+        else {
+            panic!("Expected status");
+        };
+        worker.diff(2, View::All, files[0].clone());
+        let Event::Diff { document, .. } =
+            wait_event(&worker, 2, |event| matches!(event, Event::Diff { .. }))
+        else {
+            panic!("Expected a diff");
+        };
+        assert!(document.has_images() && !document.retry_images);
+        let size = |content: &Option<image::ImageContent>| match content {
+            Some(image::ImageContent::Loaded(loaded)) => (loaded.width, loaded.height),
+            _ => panic!("expected a decoded picture"),
+        };
+        assert_eq!(size(&document.images[0].before), (10, 6));
+        assert_eq!(size(&document.images[0].after), (20, 12));
+        // A deleted file has only a Before; an unusable one explains itself beside the other.
+        std::fs::remove_file(&path).unwrap();
+        worker.diff(3, View::All, files[0].clone());
+        let Event::Diff {
+            document: deleted, ..
+        } = wait_event(&worker, 3, |event| matches!(event, Event::Diff { .. }))
+        else {
+            panic!("Expected a diff");
+        };
+        assert_eq!(size(&deleted.images[0].before), (10, 6));
+        assert!(deleted.images[0].after.is_none());
+        std::fs::write(&path, "not a picture \0").unwrap();
+        worker.diff(4, View::All, files[0].clone());
+        let Event::Diff {
+            document: damaged, ..
+        } = wait_event(&worker, 4, |event| matches!(event, Event::Diff { .. }))
+        else {
+            panic!("Expected a diff");
+        };
+        assert_eq!(size(&damaged.images[0].before), (10, 6));
+        let Some(image::ImageContent::Message(message)) = &damaged.images[0].after else {
+            panic!("expected a message for the damaged side");
+        };
+        assert!(message.contains("damaged"), "{message}");
+        assert!(!damaged.retry_images, "a damaged file is not retried");
+        // Replaced by a symbolic link: the old picture stays, and nothing fails on every poll.
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink("elsewhere", &path).unwrap();
+            worker.diff(5, View::All, files[0].clone());
+            let Event::Diff {
+                document: linked, ..
+            } = wait_event(&worker, 5, |event| matches!(event, Event::Diff { .. }))
+            else {
+                panic!("Expected a diff");
+            };
+            assert_eq!(size(&linked.images[0].before), (10, 6));
+            assert!(linked.images[0].after.is_none() && !linked.retry_images);
+        }
     }
 
     #[test]

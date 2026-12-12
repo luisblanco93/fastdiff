@@ -1,7 +1,8 @@
 use crate::{Error, OpenTarget, PROTOCOL_VERSION, Result, read_frame, write_frame};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use fastdiff_core::{
-    CancelToken, DiffDocument, FileChange, GitPath, ReflogList, ReflogRequest, Repository,
-    TextDocument, View,
+    CancelToken, DiffDocument, FileChange, GitPath, ImageSource, ReflogList, ReflogRequest,
+    Repository, TextDocument, View,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -32,6 +33,7 @@ pub enum HelperRequest {
     ReflogSnapshot,
     Document { path: String },
     DocumentExists { path: GitPath },
+    Image { source: ImageSource },
     Diff { change: FileChange, view: View },
     Cancel { request_id: u64 },
     Shutdown,
@@ -70,6 +72,11 @@ pub enum HelperResponse {
     },
     DocumentExists {
         available: bool,
+    },
+    /// Base64 bytes of one image; `path` is the canonical path of a `File` source.
+    Image {
+        data: String,
+        path: Option<String>,
     },
     Diff {
         document: DiffDocument,
@@ -244,6 +251,20 @@ struct CachedRepository {
     repository: Mutex<Option<Repository>>,
 }
 impl CachedRepository {
+    /// A relative path starts at the repository, or beside a document target.
+    fn resolve(&self, path: &str) -> std::path::PathBuf {
+        if std::path::Path::new(path).is_absolute() {
+            return path.into();
+        }
+        let base = std::path::Path::new(&self.path);
+        let base = if self.target == OpenTarget::Document {
+            base.parent().unwrap_or(std::path::Path::new("."))
+        } else {
+            base
+        };
+        base.join(path)
+    }
+
     fn discover(&self, token: &CancelToken) -> Result<Repository> {
         if token.is_cancelled() {
             return Err(Error::Cancelled);
@@ -309,21 +330,24 @@ fn execute(
                 "Document path must be nonempty and contain no NUL",
             );
         }
-        let path = if std::path::Path::new(path).is_absolute() {
-            std::path::PathBuf::from(path)
-        } else {
-            let base = std::path::Path::new(&repository.path);
-            let base = if repository.target == OpenTarget::Document {
-                base.parent().unwrap_or(std::path::Path::new("."))
-            } else {
-                base
-            };
-            base.join(path)
-        };
+        let path = repository.resolve(path);
         return match fastdiff_core::read_document(path, token) {
             Ok(document) => HelperResponse::Document { document },
             Err(fastdiff_core::Error::Cancelled) => HelperResponse::Cancelled,
             Err(error) => failure("document", error),
+        };
+    }
+    if let HelperRequest::Image {
+        source: ImageSource::File { path },
+    } = &request
+    {
+        if path.is_empty() || path.contains('\0') {
+            return failure("image", "Image path must be nonempty and contain no NUL");
+        }
+        return match fastdiff_core::read_image_file(repository.resolve(path), token) {
+            Ok(file) => image_response(file.bytes, Some(file.path)),
+            Err(fastdiff_core::Error::Cancelled) => HelperResponse::Cancelled,
+            Err(error) => failure("image", error),
         };
     }
     if matches!(request, HelperRequest::Hello) && repository.target == OpenTarget::Document {
@@ -372,12 +396,22 @@ fn execute(
         HelperRequest::Diff { change, view } => repository
             .diff(&change, view, token)
             .map(|document| HelperResponse::Diff { document }),
+        HelperRequest::Image { source } => repository
+            .image_bytes(&source, token)
+            .map(|bytes| image_response(bytes, None)),
         _ => return failure("unexpected_request", "Expected status, document or diff"),
     };
     if token.is_cancelled() {
         return HelperResponse::Cancelled;
     }
     result.unwrap_or_else(|error| failure("git", error))
+}
+
+fn image_response(bytes: Vec<u8>, path: Option<String>) -> HelperResponse {
+    HelperResponse::Image {
+        data: STANDARD.encode(bytes),
+        path,
+    }
 }
 
 fn failure(code: &str, error: impl std::fmt::Display) -> HelperResponse {

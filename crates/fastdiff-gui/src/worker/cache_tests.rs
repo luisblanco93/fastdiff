@@ -21,6 +21,7 @@ fn prepared(text: &str) -> Arc<PreparedDocument> {
                 label: "Unstaged".into(),
                 patch: text.into(),
                 summary: Some("summary".into()),
+                images: None,
                 rows: vec![DiffRow {
                     kind: RowKind::Change,
                     old_number: Some(1),

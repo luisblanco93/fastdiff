@@ -335,6 +335,7 @@ mod tests {
                     label: "Unstaged".into(),
                     patch: String::new(),
                     summary: None,
+                    images: None,
                     rows,
                 }],
             },
@@ -482,6 +483,7 @@ mod tests {
             label: "Staged".into(),
             patch: String::new(),
             summary: None,
+            images: None,
             rows: vec![row(RowKind::Change, "other old", "other new")],
         });
         let document = PreparedDocument::new(document.document, &CancelToken::default());
