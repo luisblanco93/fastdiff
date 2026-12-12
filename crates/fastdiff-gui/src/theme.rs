@@ -8,8 +8,11 @@ mod palettes;
 #[cfg(test)]
 mod tests;
 
-/// Selection stroke of `Visuals::dark()`; the fastdiff theme keeps it for tab accents.
-const FASTDIFF_ACCENT: Color32 = Color32::from_rgb(192, 222, 255);
+/// Fill of the active tab in the fastdiff theme: egui's control gray stands out too much there.
+const FASTDIFF_ACTIVE_TAB: Color32 = Color32::from_rgb(0x2B, 0x2B, 0x2B);
+
+/// How much of a tab's color its icon takes while an inactive tab is hovered; the rest is panel.
+const HOVERED_TAB_ICON_STRENGTH: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ThemeId {
@@ -154,6 +157,15 @@ impl PullRequestStateColors {
     }
 }
 
+/// The color of the active tab's icon and underline, by what the tab shows. A hovered inactive tab
+/// takes a dimmed one.
+#[derive(Clone, Copy, Debug)]
+pub struct TabColors {
+    pub repository: Color32,
+    pub document: Color32,
+    pub pull_request: Color32,
+}
+
 impl Theme {
     pub fn visuals(&self) -> Visuals {
         let mut visuals = match self.appearance {
@@ -193,7 +205,7 @@ impl Theme {
     }
 
     /// Pull request state fills: GitHub's own, one set per appearance. The pill they fill is the
-    /// only filled color in the window chrome.
+    /// only saturated fill in the window chrome.
     pub fn pull_request_state(&self) -> PullRequestStateColors {
         match self.appearance {
             Appearance::Dark => PullRequestStateColors {
@@ -211,11 +223,35 @@ impl Theme {
         }
     }
 
-    /// Tab underline and icon color.
-    pub fn accent(&self) -> Color32 {
+    /// Teal for a repository, amber for a file, blue for a pull request: one set per appearance,
+    /// apart from the green, red and purple of diffs and pull request states.
+    pub fn tab_colors(&self) -> TabColors {
+        match self.appearance {
+            Appearance::Dark => TabColors {
+                repository: Color32::from_rgb(0x57, 0xBB, 0xAE),
+                document: Color32::from_rgb(0xD2, 0xAE, 0x51),
+                pull_request: Color32::from_rgb(0x75, 0x9F, 0xD2),
+            },
+            Appearance::Light => TabColors {
+                repository: Color32::from_rgb(0x34, 0x72, 0x6D),
+                document: Color32::from_rgb(0x97, 0x5D, 0x30),
+                pull_request: Color32::from_rgb(0x41, 0x66, 0xB8),
+            },
+        }
+    }
+
+    /// Fill of the active tab, and of a tab while it is dragged.
+    pub fn active_tab_fill(&self) -> Color32 {
         self.chrome
             .as_ref()
-            .map_or(FASTDIFF_ACCENT, |chrome| chrome.accent)
+            .map_or(FASTDIFF_ACTIVE_TAB, |chrome| chrome.control)
+    }
+
+    /// A tab's color, dimmed toward the panel for the icon of a hovered inactive tab.
+    pub fn hovered_tab_icon(&self, color: Color32) -> Color32 {
+        self.visuals()
+            .panel_fill
+            .lerp_to_gamma(color, HOVERED_TAB_ICON_STRENGTH)
     }
 }
 

@@ -119,7 +119,43 @@ fn every_theme_meets_the_contrast_thresholds() {
                 4.5,
             );
         }
-        check(theme, "accent on panel", theme.accent(), panel, 3.0);
+        let active_tab = theme.active_tab_fill();
+        check(
+            theme,
+            "title on active tab",
+            visuals.strong_text_color(),
+            active_tab,
+            4.5,
+        );
+        let tabs = theme.tab_colors();
+        for (name, color) in [
+            ("repository", tabs.repository),
+            ("document", tabs.document),
+            ("pull request", tabs.pull_request),
+        ] {
+            check(
+                theme,
+                &format!("icon on active {name} tab"),
+                color,
+                active_tab,
+                3.0,
+            );
+            // Dimmed on purpose: the icon's shape and the tab's name say the same thing.
+            check(
+                theme,
+                &format!("icon on hovered {name} tab"),
+                theme.hovered_tab_icon(color),
+                panel,
+                2.0,
+            );
+            check(
+                theme,
+                &format!("{name} underline on panel"),
+                color,
+                panel,
+                3.0,
+            );
+        }
         check(
             theme,
             "selection text on selection fill",
@@ -159,7 +195,6 @@ fn fastdiff_keeps_its_original_look_and_theme_ids_stay_in_sync() {
     expected.error_fg_color = theme.status.error;
     expected.warn_fg_color = theme.status.warning;
     assert_eq!(theme.visuals(), expected);
-    assert_eq!(theme.accent(), expected.selection.stroke.color);
     for id in ThemeId::ALL {
         assert_eq!(ThemeId::from_key(id.key()), Some(id));
         assert_eq!(id.theme().id, id);

@@ -346,3 +346,68 @@ fn dragging_a_tab_past_its_neighbour_reorders_it_and_a_click_still_selects() {
     harness.step();
     assert_painted_in_slots(&harness);
 }
+
+/// Whether an outline of this color is painted; every tab icon has one.
+fn paints_outline(harness: &Harness<'static, Fastdiff>, color: egui::Color32) -> bool {
+    harness
+        .output()
+        .shapes
+        .iter()
+        .any(|clipped| match &clipped.shape {
+            egui::Shape::Path(path) => path.stroke.color == egui::epaint::ColorMode::Solid(color),
+            egui::Shape::Circle(circle) => circle.stroke.color == color,
+            _ => false,
+        })
+}
+
+/// A repository, a document and a pull request tab, with the repository tab active.
+fn app_with_one_tab_of_each_kind() -> Fastdiff {
+    let mut app = app_with_tabs(3);
+    app.tabs[0].request.target = OpenTarget::Repository;
+    app.tabs[1].request.target = OpenTarget::Document;
+    app.tabs[2].request.target = OpenTarget::Repository;
+    app.tabs[2].request.pull_request = Some(fastdiff_core::PullRequestSpec {
+        repository: None,
+        number: 5,
+    });
+    app.selected_tab = 0;
+    app
+}
+
+#[test]
+fn the_active_tab_is_colored_by_what_it_shows_and_the_others_are_not() {
+    let mut harness = harness(app_with_one_tab_of_each_kind(), 1100.0);
+    let colors = crate::theme::active(&harness.ctx).app_theme().tab_colors();
+    let colors = [colors.repository, colors.document, colors.pull_request];
+    for selected in 0..colors.len() {
+        harness.state_mut().selected_tab = selected;
+        harness.run_steps(3);
+        let only_selected = std::array::from_fn(|index| index == selected);
+        let icons = colors.map(|color| paints_outline(&harness, color));
+        assert_eq!(icons, only_selected);
+        let underlined = colors.map(|color| {
+            let underline = egui::Stroke::new(2.0, color);
+            harness.output().shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, egui::Shape::LineSegment { stroke, .. } if *stroke == underline)
+            })
+        });
+        assert_eq!(underlined, only_selected);
+    }
+}
+
+#[test]
+fn an_inactive_tab_shows_its_dimmed_color_while_any_part_of_it_is_hovered() {
+    let mut harness = harness(app_with_one_tab_of_each_kind(), 1100.0);
+    let theme = crate::theme::active(&harness.ctx).app_theme();
+    let dimmed = theme.hovered_tab_icon(theme.tab_colors().document);
+    assert!(!paints_outline(&harness, dimmed));
+    let close = harness.get_by_label("Close file1.rs tab").rect();
+    for over in [close.center(), close.left_center() - egui::vec2(20.0, 0.0)] {
+        harness.event(egui::Event::PointerMoved(over));
+        harness.run_steps(2);
+        assert!(paints_outline(&harness, dimmed), "hovered at {over:?}");
+    }
+    harness.event(egui::Event::PointerMoved(egui::pos2(600.0, 200.0)));
+    harness.run_steps(2);
+    assert!(!paints_outline(&harness, dimmed));
+}
