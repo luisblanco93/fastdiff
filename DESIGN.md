@@ -160,18 +160,26 @@ A neutral gray chrome frame around a cool-slate code surface, with desaturated m
 - **Paper Mist** (#D5DCE6): Source text.
 - **Gutter Fog** (#757F8F): Line numbers and diff markers.
 - **Chrome Panel** (#1B1B1B): Panels, toolbar, status bar.
-- **Chrome Control** (#3C3C3C) / **Chrome Hover** (#464646): Control fill at rest and on hover; also hairlines and the active-tab fill.
+- **Chrome Control** (#3C3C3C) / **Chrome Hover** (#464646): Control fill at rest and on hover; also hairlines and the base of the active-tab fill.
 - **Chrome Text** (#8C8C8C) / **Chrome Button Text** (#B4B4B4) / **Chrome Strong** (#FFFFFF): Labels and status text, button and tree-row text, and emphasized text.
-- **Chrome Selection** (#005C80) / **Chrome Focus** (#C0DEFF): Selected control or tree row fill, and the focus ring and active-tab underline.
+- **Chrome Selection** (#005C80) / **Chrome Focus** (#C0DEFF): Selected control or tree row fill, and the focus ring.
+
+### Tab kinds
+One color per kind of tab, for the active tab's icon and underline, with 1% of it in the tab's fill. One set for dark themes, one for light, both softened toward gray so the tab stays quiet.
+- **Tab Teal** (#57BBAE, light #34726D): Repository.
+- **Tab Amber** (#D2AE51, light #975D30): Single file.
+- **Tab Blue** (#759FD2, light #4166B8): Pull request.
 
 ### Optional theme palette
 - **Brass** (#BE9A4A): Reflog commit IDs, only with `--theme`.
 - **Lime** (#58EA51): Reflog branch names, only with `--theme`.
 
 ### Named Rules
-**The Diff-Only Hue Rule.** Saturated hue belongs to diff rows, badges, and syntax (and the pull request state pill). Chrome stays neutral gray so change is the loudest thing on screen.
+**The Diff-Only Hue Rule.** Saturated hue belongs to diff rows, badges, and syntax (and the pull request state pill and the active tab). Chrome stays neutral gray so change is the loudest thing on screen.
 
-**The Pull Request State Exception.** The pull request state is a filled pill in GitHub's state colors (green open, purple merged, red closed, gray draft), with a white glyph and a white word. This is a deliberate, user-chosen exception to the Diff-Only Hue Rule: the pill is the only filled color in the window chrome, and the hue appears nowhere else in it. White on each fill meets 4.5:1 in every theme.
+**The Pull Request State Exception.** The pull request state is a filled pill in GitHub's state colors (green open, purple merged, red closed, gray draft), with a white glyph and a white word. This is a deliberate, user-chosen exception to the Diff-Only Hue Rule: the pill is the only saturated fill in the window chrome, and its hues appear nowhere else in it. White on each fill meets 4.5:1 in every theme.
+
+**The Active Tab Exception.** The active tab is colored by what it shows: teal for a repository, amber for a file, blue for a pull request. This is a deliberate, user-chosen exception to the Diff-Only Hue Rule, so the kind of tab is clear at a glance. The color stays in the icon and the 2px underline; the fill takes only a trace of it (1%), and inactive tabs stay neutral. The three hues avoid the green, red and purple of diffs and pull request states, and the icon shape always says the same thing without color.
 
 **The One Selection Blue Rule.** In the Default theme, source selection and search matches share Tide Blue. A second highlight color never competes with it. Other themes keep selection and search match as two slots, because one shared color would turn selections orange or yellow.
 
@@ -179,7 +187,7 @@ A neutral gray chrome frame around a cool-slate code surface, with desaturated m
 
 Every theme fills the same slots: window chrome (panel, window, border, text, input, controls, selection, accent), code (surface, text, gutter, addition, deletion, search match, selection, six syntax colors), and status (modified, untracked, conflict, error, warning, reflog). The Default theme keeps its original values; Dark Modern, One Dark Pro, Dracula, Catppuccin Mocha, and GitHub Light take the official colors, with diff backgrounds blended from the official translucent fills over each theme's editor background.
 
-**The Readability Over Fidelity Rule.** A contrast test enforces 4.5:1 for text and syntax over context, addition, and deletion rows (3:1 for the gutter and for syntax over matches and selections) and 4.5:1 for messages and badges over the panel, and for the white label of the pull request state pill over its fill. A failing color moves lighter in a dark theme and darker in a light one, keeping its hue, and its source comment names the official value.
+**The Readability Over Fidelity Rule.** A contrast test enforces 4.5:1 for text and syntax over context, addition, and deletion rows (3:1 for the gutter and for syntax over matches and selections) and 4.5:1 for messages and badges over the panel, for the white label of the pull request state pill over its fill, and for the title on the active tab (3:1 for its icon and underline). A failing color moves lighter in a dark theme and darker in a light one, keeping its hue, and its source comment names the official value.
 
 ## Typography
 
@@ -231,7 +239,7 @@ Compact and utilitarian: small, unadorned, every state legible.
 - **Shape:** top corners 4px, flat bottom, 24px label height with 8×4px padding.
 - **Identity:** an 11px drawn icon before the name: folder for a repository, document for a file, pull request glyph (two branch dots joined on the left, a third on the right with a bent line and arrowhead) for a pull request, named `#123` with the title when known (the glyph already says it is a pull request); its hover text is `Pull request #123: title`. Tabs never show the branch (names can be very long); the branch stays in the status bar.
 - **Default:** transparent, Chrome Text label, truncated between 48px and 180px. Tabs with the same name add as many parent folders as it takes to tell them apart, in small weak text capped at 140px.
-- **Active:** Chrome Control fill, Chrome Strong label, Chrome Focus icon, 2px Chrome Focus underline.
+- **Active:** Chrome Control fill with 1% of the tab kind's color, Chrome Strong label, and an icon and 2px underline in that color: teal for a repository, amber for a file, blue for a pull request.
 - **Close:** a drawn ✕ inside a 24px target, always present; weak on inactive tabs until hovered, then brightens. Focus draws a 2px-radius ring.
 - **Open a pull request (+):** a 24px target with a drawn plus after the last tab. Weak until hovered, focused, or open; it opens a small popover under it with one text field ("Paste a pull request link or number"), an inline error in the error color, and a weak line naming the repository it fetches into. Enter submits; Esc or a click outside closes. The popover is a floating element, so it may carry egui's popup shadow.
 - **Window controls:** UI −, zoom percentage, UI +, and Help sit at the right end of the tab row.

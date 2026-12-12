@@ -22,12 +22,23 @@ const TAB_DRAG_EDGE_ZONE: f32 = 24.0;
 /// Points the strip scrolls per frame while a dragged tab waits in the edge zone.
 const TAB_DRAG_EDGE_SCROLL_STEP: f32 = 8.0;
 
-/// What a tab shows, which decides its icon.
+/// What a tab shows, which decides its icon and its color while active.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TabKind {
     Repository,
     Document,
     PullRequest,
+}
+
+impl TabKind {
+    fn color(self, theme: &crate::theme::Theme) -> egui::Color32 {
+        let colors = theme.tab_colors();
+        match self {
+            Self::Repository => colors.repository,
+            Self::Document => colors.document,
+            Self::PullRequest => colors.pull_request,
+        }
+    }
 }
 
 struct TabView<'a> {
@@ -652,7 +663,11 @@ fn tab_body(
         kind,
         reveal,
     } = view;
-    let fill = if selected || lifted {
+    let theme = crate::theme::active(ui.ctx()).app_theme();
+    let color = kind.color(theme);
+    let fill = if selected {
+        theme.active_tab_fill(color)
+    } else if lifted {
         ui.visuals().widgets.inactive.weak_bg_fill
     } else {
         egui::Color32::TRANSPARENT
@@ -662,7 +677,12 @@ fn tab_body(
         .corner_radius(tab_corner_radius())
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
-            let mut hovered = tab_icon(ui, selected, kind, &mut act);
+            let icon_color = if selected {
+                color
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            let mut hovered = tab_icon(ui, icon_color, kind, &mut act);
             ui.add_space(4.0);
             hovered |= tab_label(ui, title, name, selected, &mut act);
             if let Some(folder) = folder {
@@ -673,7 +693,7 @@ fn tab_body(
             close_control(ui, name, selected || hovered, &mut act)
         });
     if selected {
-        selected_underline(ui, &frame.response, reveal);
+        selected_underline(ui, &frame.response, color, reveal);
     }
     (frame.response.rect, frame.inner)
 }
@@ -701,7 +721,7 @@ fn text_width(ui: &egui::Ui, text: &str, style: egui::TextStyle, color: egui::Co
 /// The tab's icon; returns whether the pointer is over it.
 fn tab_icon(
     ui: &mut egui::Ui,
-    selected: bool,
+    color: egui::Color32,
     kind: TabKind,
     act: &mut impl FnMut(TabAction),
 ) -> bool {
@@ -713,11 +733,6 @@ fn tab_icon(
         act(TabAction::Select);
     }
     let icon = egui::Rect::from_center_size(slot.center(), egui::Vec2::splat(TAB_ICON_SIZE));
-    let color = if selected {
-        crate::theme::active(ui.ctx()).app_theme().accent()
-    } else {
-        ui.visuals().weak_text_color()
-    };
     match kind {
         TabKind::Document => crate::sidebar::document_icon(ui, icon, color),
         TabKind::PullRequest => crate::sidebar::pull_request_icon(ui, icon, color),
@@ -836,12 +851,12 @@ fn close_control(
     rect
 }
 
-fn selected_underline(ui: &egui::Ui, frame: &egui::Response, reveal: bool) {
+fn selected_underline(ui: &egui::Ui, frame: &egui::Response, color: egui::Color32, reveal: bool) {
     if reveal {
         frame.scroll_to_me(Some(egui::Align::Center));
     }
     ui.painter().line_segment(
         [frame.rect.left_bottom(), frame.rect.right_bottom()],
-        egui::Stroke::new(2.0, crate::theme::active(ui.ctx()).app_theme().accent()),
+        egui::Stroke::new(2.0, color),
     );
 }

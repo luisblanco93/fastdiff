@@ -346,3 +346,37 @@ fn dragging_a_tab_past_its_neighbour_reorders_it_and_a_click_still_selects() {
     harness.step();
     assert_painted_in_slots(&harness);
 }
+
+#[test]
+fn the_active_tab_is_colored_by_what_it_shows_and_the_others_are_not() {
+    let mut app = app_with_tabs(3);
+    app.tabs[0].request.target = OpenTarget::Repository;
+    app.tabs[1].request.target = OpenTarget::Document;
+    app.tabs[2].request.target = OpenTarget::Repository;
+    app.tabs[2].request.pull_request = Some(fastdiff_core::PullRequestSpec {
+        repository: None,
+        number: 5,
+    });
+    let mut harness = harness(app, 1100.0);
+    let theme = crate::theme::active(&harness.ctx).app_theme();
+    let colors = theme.tab_colors();
+    let fills = [colors.repository, colors.document, colors.pull_request]
+        .map(|color| theme.active_tab_fill(color));
+    for selected in 0..fills.len() {
+        harness.state_mut().selected_tab = selected;
+        harness.run_steps(3);
+        let painted = fills.map(|fill| {
+            harness.output().shapes.iter().any(
+                |clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.fill == fill),
+            )
+        });
+        assert_eq!(painted, std::array::from_fn(|index| index == selected));
+        let underlined = [colors.repository, colors.document, colors.pull_request].map(|color| {
+            let underline = egui::Stroke::new(2.0, color);
+            harness.output().shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, egui::Shape::LineSegment { stroke, .. } if *stroke == underline)
+            })
+        });
+        assert_eq!(underlined, painted);
+    }
+}
