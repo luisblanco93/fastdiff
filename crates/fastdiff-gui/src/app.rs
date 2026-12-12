@@ -1019,7 +1019,7 @@ impl Fastdiff {
                 if has_images {
                     crate::render::image::show(
                         ui,
-                        ("images", tab.id),
+                        ("images", tab.id, &markdown_path),
                         &presentation.document,
                         presentation.unified,
                         has_rows,

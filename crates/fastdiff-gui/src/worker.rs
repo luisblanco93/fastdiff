@@ -74,7 +74,7 @@ pub struct PreparedDocument {
     pub(crate) long_line_checkpoints: Vec<LineCheckpoint>,
     /// Pictures per comparison; empty for a text document.
     pub images: Vec<image::ComparisonImages>,
-    /// Some picture failed for a reason that may pass; the document is not reused.
+    /// Some picture could not be read; an explicit refresh (F5) reads it again.
     pub(crate) retry_images: bool,
     pub(crate) image_key: Option<image::ImageKey>,
 }
@@ -825,7 +825,7 @@ fn run_with_discovery(
                 }
                 if current_document
                     .as_ref()
-                    .is_some_and(|document| document.is_document)
+                    .is_some_and(|document| document.is_document || document.retry_images)
                 {
                     current_document = None;
                 }
@@ -916,7 +916,6 @@ fn run_with_discovery(
                     Ok(document) if !token.is_cancelled() => {
                         let document = if let Some(current) = &current_document
                             && !current.is_document
-                            && !current.retry_images
                             && current.document == document
                             && !token.is_cancelled()
                         {
@@ -1983,6 +1982,21 @@ mod tests {
         };
         assert!(message.contains("damaged"), "{message}");
         assert!(!damaged.retry_images, "a damaged file is not retried");
+        // Replaced by a symbolic link: the old picture stays, and nothing fails on every poll.
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink("elsewhere", &path).unwrap();
+            worker.diff(5, View::All, files[0].clone());
+            let Event::Diff {
+                document: linked, ..
+            } = wait_event(&worker, 5, |event| matches!(event, Event::Diff { .. }))
+            else {
+                panic!("Expected a diff");
+            };
+            assert_eq!(size(&linked.images[0].before), (10, 6));
+            assert!(linked.images[0].after.is_none() && !linked.retry_images);
+        }
     }
 
     #[test]

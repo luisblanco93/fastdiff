@@ -6,7 +6,7 @@ use std::{
     io::Cursor,
 };
 
-use ::image::{DynamicImage, ImageDecoder, ImageReader, Limits, metadata::Orientation};
+use ::image::{DynamicImage, ImageDecoder, ImageError, ImageReader, Limits, metadata::Orientation};
 use fastdiff_cli::{Backend, Error as BackendError};
 use fastdiff_core::{
     CancelToken, Comparison, DiffDocument, IMAGE_TOO_LARGE, ImageSource, MAX_IMAGE_BYTES,
@@ -112,8 +112,8 @@ pub(super) fn prepare_diff(
     (!token.is_cancelled()).then_some(prepared)
 }
 
-/// Content and whether the failure may heal on its own, so the next refresh should try again.
-/// A limit or a damaged file never changes, so it is kept and not decoded again.
+/// Content and whether an explicit refresh should read it again. The automatic poll never does:
+/// an edit changes the patch and a reconnect drops the document, so both already reload it.
 fn load(
     backend: &Backend,
     source: &ImageSource,
@@ -286,12 +286,20 @@ fn decode(bytes: &[u8], long_side: u32) -> Result<Decoded, String> {
         ));
     }
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let mut image = DynamicImage::from_decoder(decoder).map_err(|_| unsupported())?;
-    image.apply_orientation(orientation);
-    let (width, height) = (image.width(), image.height());
+    let mut image = DynamicImage::from_decoder(decoder).map_err(|error| match error {
+        ImageError::Limits(_) => "Image needs too much memory to show".to_owned(),
+        _ => unsupported(),
+    })?;
+    // Shrink first: turning the picture copies it, and the copy should be the small one.
     if width.max(height) > long_side {
         image = image.thumbnail(long_side, long_side);
     }
+    image.apply_orientation(orientation);
+    let (width, height) = if turns_sideways(orientation) {
+        (height, width)
+    } else {
+        (width, height)
+    };
     let rgba = image.into_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
     Ok(Decoded {
@@ -299,6 +307,16 @@ fn decode(bytes: &[u8], long_side: u32) -> Result<Decoded, String> {
         width,
         height,
     })
+}
+
+fn turns_sideways(orientation: Orientation) -> bool {
+    matches!(
+        orientation,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    )
 }
 
 #[cfg(test)]
@@ -372,6 +390,13 @@ mod tests {
         assert_eq!(decoded.pixels.size, [128, 43]);
         let small = decode(&encoded(ImageFormat::Png, 8, 8), 128).unwrap();
         assert_eq!(small.pixels.size, [8, 8], "never enlarged");
+        // A photo tagged "turn right" is turned, also when it is shrunk first.
+        let jpeg = encoded(ImageFormat::Jpeg, 300, 100);
+        let exif = b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let turned = [&jpeg[..2], exif.as_slice(), &jpeg[2..]].concat();
+        let decoded = decode(&turned, 128).unwrap();
+        assert_eq!((decoded.width, decoded.height), (100, 300));
+        assert_eq!(decoded.pixels.size, [43, 128]);
         let lfs = b"version https://git-lfs.github.com/spec/v1\noid sha256:ab\nsize 9\n";
         let broken = [b"\x89PNG\r\n\x1a\nGARBAGE".as_slice(), b"", b"plain text"];
         let messages = [lfs.as_slice()]

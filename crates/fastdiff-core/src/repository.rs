@@ -1,7 +1,7 @@
 use crate::{
     CancelToken, CommittedComparison, Comparison, DiffDocument, Error, FileChange, GitPath,
     MAX_DIFF_ROWS, MAX_PATCH_BYTES, MAX_SOURCE_BYTES, ReflogEntry, Result, View,
-    image::{AfterSide, attach, is_image_change},
+    image::{AfterSide, MAX_IMAGE_COMPARE_BYTES, attach, is_image_change},
     patch,
     process::{GitOutput, checked, git_command, join_scoped, run},
 };
@@ -656,12 +656,17 @@ impl Repository {
         cancel: &CancelToken,
     ) -> Result<bool> {
         cancel.check()?;
-        if staged || is_image_change(&change.path, change.old_path.as_ref()) {
+        if staged {
             return Ok(false);
         }
+        let limit = if is_image_change(&change.path, change.old_path.as_ref()) {
+            MAX_IMAGE_COMPARE_BYTES
+        } else {
+            MAX_SOURCE_BYTES
+        };
         let path = self.root.join(change.path.relative_path()?);
         match fs::symlink_metadata(path) {
-            Ok(meta) => Ok(meta.is_file() && meta.len() > MAX_SOURCE_BYTES as u64),
+            Ok(meta) => Ok(meta.is_file() && meta.len() > limit as u64),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error.into()),
         }

@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const MAX_IMAGE_BYTES: usize = MAX_SOURCE_BYTES;
+/// Above this size on disk Git is not asked to compare an image: it would hash the whole file on
+/// every refresh. The file then gets the plain size summary instead of a message for its side.
+pub(crate) const MAX_IMAGE_COMPARE_BYTES: usize = 64 * 1024 * 1024;
 pub const IMAGE_TOO_LARGE: &str = "Image exceeds the 10 MiB loading limit";
 
 const IMAGE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"];
@@ -120,20 +123,29 @@ pub(crate) fn attach(
 
 /// The old and new object IDs; `None` for a side that does not exist. A deletion followed by an
 /// addition (a rename with changed content) prints two headers, so the first ID of each side wins.
-/// Unrecognized output returns `None`, which keeps the plain binary summary.
+/// A header for a symbolic link or submodule names no picture and is skipped, so a file replaced
+/// by a link still shows its old side. Unrecognized output returns `None`, which keeps the plain
+/// binary summary.
 fn index_ids(patch: &str) -> Option<(Option<String>, Option<String>)> {
     let mut in_header = false;
     let mut found = false;
+    let mut not_a_file = false;
     let (mut old, mut new) = (None, None);
     for line in patch.lines() {
         if line.starts_with("diff --git ") {
             in_header = true;
+            not_a_file = false;
         } else if line.starts_with("Binary files ")
             || line == "GIT binary patch"
             || line.starts_with("@@ ")
         {
             in_header = false;
-        } else if in_header && let Some(rest) = line.strip_prefix("index ") {
+        } else if in_header && line.contains(" file mode ") {
+            not_a_file = line.ends_with(" 120000") || line.ends_with(" 160000");
+        } else if in_header
+            && !not_a_file
+            && let Some(rest) = line.strip_prefix("index ")
+        {
             let (first, second) = rest.split_whitespace().next()?.split_once("..")?;
             found = true;
             old = old.or(object_id(first)?);
@@ -204,6 +216,14 @@ mod tests {
         let sides = renamed.images.unwrap();
         assert_eq!(sides.before, Some(ImageSource::Blob { id: a.clone() }));
         assert_eq!(sides.after, Some(ImageSource::Blob { id: b.clone() }));
+        // A picture replaced by a symbolic link keeps its old side and has no new picture.
+        let mut linked = comparison(&format!(
+            "diff --git a/logo.png b/logo.png\ndeleted file mode 100644\nindex {a}..{zero}\nBinary files a/logo.png and /dev/null differ\ndiff --git a/logo.png b/logo.png\nnew file mode 120000\nindex {zero}..{b}\n--- /dev/null\n+++ b/logo.png\n@@ -0,0 +1 @@\n+target\n"
+        ));
+        attach(&mut linked, &path, None, AfterSide::Worktree);
+        let sides = linked.images.unwrap();
+        assert_eq!(sides.before, Some(ImageSource::Blob { id: a.clone() }));
+        assert_eq!(sides.after, None);
         // Abbreviated IDs, a text patch, a pure rename and non-image paths set nothing.
         for patch in [
             comparison(
