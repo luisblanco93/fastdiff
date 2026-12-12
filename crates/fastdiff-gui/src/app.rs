@@ -27,7 +27,9 @@ const TOOLBAR_PANEL_BOTTOM_MARGIN: i8 = 6;
 const SIDEBAR_TOP_GAP: f32 = 6.0;
 const BRANCH_LABEL_MAX_WIDTH: f32 = 360.0;
 /// Below this width the toolbar breaks into two rows; egui cannot wrap widget groups.
-const TWO_ROW_TOOLBAR_WIDTH: f32 = 620.0;
+const TWO_ROW_TOOLBAR_WIDTH: f32 = 480.0;
+/// Below this width the diff layout choice moves under the path row, so no button is cut off.
+const LAYOUT_ROW_WIDTH: f32 = 360.0;
 /// Width of the "N matches" label and its spacing, which only an active search adds to row one.
 const MATCH_COUNT_RESERVE: f32 = 80.0;
 
@@ -67,6 +69,8 @@ mod responsive_tests;
 
 #[cfg(test)]
 mod snapshot_tests;
+#[cfg(test)]
+mod source_tests;
 
 #[cfg(test)]
 mod ipc_tests;
@@ -200,11 +204,24 @@ impl ReviewTab {
         }
     }
 
+    /// A tab opened for one file shows only that file; the Git views belong to repository tabs.
+    fn has_git_views(&self) -> bool {
+        self.has_repository && self.request.target == OpenTarget::Repository
+    }
+
+    /// Shows the changes of `view`, also when the tab was showing the file itself.
     fn set_view(&mut self, view: View) {
-        if !self.has_repository || self.document_mode || self.view == view {
+        if !self.has_git_views() {
             return;
         }
-        self.document_mode = false;
+        if self.document_mode {
+            self.view = view;
+            self.toggle_document(false);
+            return;
+        }
+        if self.view == view {
+            return;
+        }
         self.view = view;
         self.reveal_requested = false;
         self.presentation = None;
@@ -555,7 +572,12 @@ impl ReviewTab {
         };
         let index = self.visible_files[target];
         self.tree.reveal(index);
-        self.selected = Some(self.files[index].path.clone());
+        if self.document_mode {
+            // Refreshes skip a file shown without its diff, so nothing else would replace it.
+            self.select_file(index, false);
+        } else {
+            self.selected = Some(self.files[index].path.clone());
+        }
     }
 
     fn clear_search_results(&mut self) {
@@ -969,7 +991,8 @@ impl Fastdiff {
             });
         });
         let maximum_sidebar = (context.content_rect().width() * 0.4).max(1.0);
-        if tab.has_repository && (!tab.document_mode || tab.reflog_open) {
+        // A repository tab keeps its changes in sight, also while it shows a file itself.
+        if tab.has_git_views() || (tab.has_repository && tab.reflog_open) {
             egui::SidePanel::left("files")
                 .resizable(true)
                 .default_width(260.0_f32.min(maximum_sidebar))
@@ -1104,21 +1127,19 @@ impl Fastdiff {
 
     fn toolbar(tab: &mut ReviewTab, ui: &mut egui::Ui) {
         ui.add_space(TOOLBAR_TOP_GAP);
-        if !toolbar_needs_two_rows(ui.available_width(), !tab.search.is_empty()) {
+        let git_views = tab.has_git_views();
+        if !git_views || !toolbar_needs_two_rows(ui.available_width(), !tab.search.is_empty()) {
             ui.horizontal(|ui| {
                 Self::search_controls(tab, ui);
-                Self::mode_controls(tab, ui);
-                Self::view_controls(tab, ui, true);
+                if git_views {
+                    ui.separator();
+                    Self::view_controls(tab, ui);
+                }
             });
         } else {
             // Last-resort per-widget wrapping for very high UI zoom on the narrowest window.
-            ui.horizontal_wrapped(|ui| {
-                Self::search_controls(tab, ui);
-                Self::mode_controls(tab, ui);
-            });
-            if tab.has_repository {
-                ui.horizontal_wrapped(|ui| Self::view_controls(tab, ui, false));
-            }
+            ui.horizontal_wrapped(|ui| Self::search_controls(tab, ui));
+            ui.horizontal_wrapped(|ui| Self::view_controls(tab, ui));
         }
     }
 
@@ -1165,52 +1186,16 @@ impl Fastdiff {
         }
     }
 
-    fn mode_controls(tab: &mut ReviewTab, ui: &mut egui::Ui) {
-        if !(tab.has_repository
-            || tab.selected.is_some()
-            || tab.request.target == OpenTarget::Document)
-        {
-            return;
-        }
-        ui.separator();
-        if ui
-            .add_enabled(
-                tab.full_available
-                    && (tab.selected.is_some() || tab.request.target == OpenTarget::Document),
-                egui::Button::selectable(tab.document_mode, "Full file"),
-            )
-            .clicked()
-        {
-            tab.open_full_file();
-        }
-        if ui
-            .add_enabled(
-                tab.has_repository,
-                egui::Button::selectable(!tab.document_mode, "Git Diff"),
-            )
-            .clicked()
-        {
-            tab.toggle_document(false);
-        }
-    }
-
-    fn view_controls(tab: &mut ReviewTab, ui: &mut egui::Ui, leading_separator: bool) {
-        if !tab.has_repository {
-            return;
-        }
-        if leading_separator {
-            ui.separator();
-        }
+    /// None is highlighted while the tab shows the file itself; a click returns to the diff.
+    fn view_controls(tab: &mut ReviewTab, ui: &mut egui::Ui) {
         for (label, view) in [
             ("All", View::All),
             ("Unstaged", View::Unstaged),
             ("Staged", View::Staged),
             ("Unpushed", View::Unpushed),
         ] {
-            let response = ui.add_enabled(
-                !tab.document_mode,
-                egui::Button::selectable(tab.view == view, label),
-            );
+            let active = !tab.document_mode && tab.view == view;
+            let response = ui.add(egui::Button::selectable(active, label));
             let response = if view == View::All {
                 response.on_hover_text(
                     "Unpushed commits, staged edits, unstaged edits, and untracked files",
@@ -1232,47 +1217,57 @@ impl Fastdiff {
         } else {
             tab.selected.as_ref().map(GitPath::display)
         };
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                Self::copy_menu(tab, ui);
-                if tab.markdown_eligible() {
-                    tab.markdown_mode_buttons(ui);
-                } else {
-                    if tab.markdown_selectable() {
-                        tab.markdown_open_button(ui);
-                    }
-                    ui.add_enabled_ui(!tab.document_mode, |ui| {
-                        for (label, value) in [("Unified", true), ("Side by side", false)] {
-                            if ui
-                                .add(egui::Button::selectable(*unified == value, label))
-                                .on_hover_text(shortcuts::binding_label(
-                                    "Diff layout for all tabs (Ctrl+Shift+U)",
-                                ))
-                                .clicked()
-                            {
-                                *unified = value;
-                            }
-                        }
-                    });
+        // A tab opened for one file has no diff to lay out.
+        let has_layout = tab.has_git_views() || !tab.document_mode;
+        let separate_layout = ui.available_width() < LAYOUT_ROW_WIDTH;
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        let right_to_left = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(row, right_to_left, |ui| {
+            Self::copy_menu(tab, ui);
+            tab.file_buttons(ui);
+            if has_layout && !separate_layout {
+                Self::layout_buttons(tab, ui, unified);
+            }
+            // Not justified: only the text itself is clickable and highlighted.
+            let path_layout =
+                egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Min);
+            ui.with_layout(path_layout, |ui| {
+                if let Some(path) = &path {
+                    highlight::highlightable_label(
+                        ui,
+                        "path",
+                        path,
+                        egui::RichText::new(path).monospace(),
+                    );
                 }
-                // Not justified: only the text itself is clickable and highlighted.
-                let path_layout = egui::Layout::left_to_right(egui::Align::Center)
-                    .with_main_align(egui::Align::Min);
-                ui.with_layout(path_layout, |ui| {
-                    if let Some(path) = &path {
-                        highlight::highlightable_label(
-                            ui,
-                            "path",
-                            path,
-                            egui::RichText::new(path).monospace(),
-                        );
-                    }
-                });
-            },
-        );
+            });
+        });
+        if has_layout && separate_layout {
+            ui.allocate_ui_with_layout(row, right_to_left, |ui| {
+                Self::layout_buttons(tab, ui, unified);
+            });
+        }
         ui.separator();
+    }
+
+    /// Added right to left, so Side by side appears first. While Preview or Source is shown
+    /// neither is highlighted, and a click returns to the diff in that layout.
+    fn layout_buttons(tab: &mut ReviewTab, ui: &mut egui::Ui, unified: &mut bool) {
+        for (label, value) in [("Unified", true), ("Side by side", false)] {
+            if ui
+                .add(egui::Button::selectable(
+                    !tab.document_mode && *unified == value,
+                    label,
+                ))
+                .on_hover_text(shortcuts::binding_label(
+                    "Diff layout for all tabs (Ctrl+Shift+U)",
+                ))
+                .clicked()
+            {
+                *unified = value;
+                tab.toggle_document(false);
+            }
+        }
     }
 
     fn copy_menu(tab: &mut ReviewTab, ui: &mut egui::Ui) {

@@ -51,23 +51,19 @@ impl ReviewTab {
         }
     }
 
-    /// Only a full-file view of a Markdown file has a rendered preview.
+    fn shows_markdown_file(&self) -> bool {
+        self.document_location()
+            .is_some_and(|path| is_markdown_path(&path))
+    }
+
+    /// Only the file itself has a rendered preview, not its diff.
     pub(super) fn markdown_eligible(&self) -> bool {
-        self.document_mode
-            && self
-                .document_location()
-                .is_some_and(|path| is_markdown_path(&path))
+        self.document_mode && self.shows_markdown_file()
     }
 
     /// A Markdown file selected in the changes view, which can be opened rendered.
     pub(super) fn markdown_selectable(&self) -> bool {
-        self.request.target == OpenTarget::Repository
-            && self.has_repository
-            && !self.document_mode
-            && self
-                .selected
-                .as_ref()
-                .is_some_and(|path| is_markdown_path(&path.display()))
+        self.has_git_views() && !self.document_mode && self.shows_markdown_file()
     }
 
     /// Raw rows are what search and jumps operate on, so those entry points call this first.
@@ -85,9 +81,9 @@ impl ReviewTab {
         }
     }
 
-    /// Plain Full file keeps showing the raw text, also for Markdown.
-    pub(super) fn open_full_file(&mut self) {
-        if self.markdown_selectable() {
+    /// Opens the working-tree file itself; for Markdown, its raw text.
+    pub(super) fn open_source(&mut self) {
+        if self.shows_markdown_file() {
             self.markdown.set_source(true);
         }
         self.toggle_document(true);
@@ -101,30 +97,36 @@ impl ReviewTab {
         }
     }
 
-    pub(super) fn markdown_mode_buttons(&mut self, ui: &mut egui::Ui) {
-        let rendered = !self.markdown.is_source() && !self.markdown.is_too_large();
-        // The row is right to left, so Source is added first and appears last.
-        for (label, wants_rendered) in [("Source", false), ("Preview", true)] {
-            if ui
-                .add(egui::Button::selectable(rendered == wants_rendered, label))
-                .on_hover_text(Self::markdown_hover())
-                .clicked()
-            {
-                self.markdown.set_source(!wants_rendered);
-            }
+    /// **Preview** (Markdown only) and **Source** for the file of this tab. A tab opened for
+    /// one file that is not Markdown has only one way to show it, so it gets no buttons.
+    pub(super) fn file_buttons(&mut self, ui: &mut egui::Ui) {
+        let markdown = self.shows_markdown_file();
+        let selected = self.has_git_views() && self.selected.is_some();
+        if !markdown && !selected {
+            return;
         }
-    }
-
-    /// Opens the selected Markdown file rendered; disabled while Full file is unavailable.
-    pub(super) fn markdown_open_button(&mut self, ui: &mut egui::Ui) {
-        let response = ui
+        let rendered =
+            self.markdown_eligible() && !self.markdown.is_source() && !self.markdown.is_too_large();
+        // A deleted file can only be shown as a diff.
+        let enabled = self.document_mode || self.full_available;
+        // The row is right to left, so Source is added first and appears last.
+        let source = ui
             .add_enabled(
-                self.full_available,
-                egui::Button::selectable(false, "Preview"),
+                enabled,
+                egui::Button::selectable(self.document_mode && !rendered, "Source"),
             )
-            .on_hover_text(Self::markdown_hover());
-        if response.clicked() {
-            self.open_markdown_rendered();
+            .on_hover_text("Show the file without the diff");
+        if source.clicked() {
+            self.open_source();
+        }
+        if markdown {
+            let preview = ui
+                .add_enabled(enabled, egui::Button::selectable(rendered, "Preview"))
+                .on_hover_text(Self::markdown_hover());
+            if preview.clicked() {
+                self.markdown.set_source(false);
+                self.toggle_document(true);
+            }
         }
     }
 
