@@ -20,6 +20,7 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 
 - The selected tab is scrolled fully into view, close button included, also when its name grows after it opened, such as a pull request whose title arrives later.
 - Double-clicking to select a line no longer needs two very quick clicks, and an extra quick click no longer clears the selection.
+- **UI −** and **UI +** move to the next multiple of 10%, so zooming back from the 75% minimum reaches 100% instead of 105%.
 
 ## [1.4.2] - 2026-12-09
 

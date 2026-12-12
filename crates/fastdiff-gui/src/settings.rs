@@ -98,6 +98,20 @@ pub fn clamp_zoom(zoom: f32) -> f32 {
     }
 }
 
+/// The next multiple of 10% above or below `zoom`, so every size leads back to exactly 100%.
+/// Adding 0.1 would not: the 75% minimum is no such multiple and continues as 85%, 95%, 105%.
+pub fn step_zoom(zoom: f32, larger: bool) -> f32 {
+    // Sizes are binary fractions, so one within this distance counts as the multiple itself.
+    const TOLERANCE: f32 = 0.01;
+    let tenths = clamp_zoom(zoom) * 10.0;
+    let next = if larger {
+        (tenths + TOLERANCE).floor() + 1.0
+    } else {
+        (tenths - TOLERANCE).ceil() - 1.0
+    };
+    clamp_zoom(next / 10.0)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Os {
     Linux,

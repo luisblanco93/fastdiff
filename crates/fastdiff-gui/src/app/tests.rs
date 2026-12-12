@@ -392,6 +392,32 @@ fn toolbar_ui_zoom_scales_navigation_without_changing_source_font_preference() {
 }
 
 #[test]
+fn toolbar_ui_zoom_passes_through_100_percent_from_any_size() {
+    // The minimum is 75%, and older versions could save sizes such as 105%.
+    for (start, label, expected) in [
+        (0.75, "UI +", [80, 90, 100, 110]),
+        (0.85, "UI +", [90, 100, 110, 120]),
+        (1.05, "UI −", [100, 90, 80, 75]),
+        (2.0, "UI −", [190, 180, 170, 160]),
+    ] {
+        let mut harness = Harness::new_state(|context, app| app.show(context), viewer());
+        harness.ctx.set_zoom_factor(start);
+        harness.run();
+        for percent in expected {
+            // Kittest pointer clicks use pixel bounds; AccessKit remains correct after zooming.
+            harness.get_by_label(label).click_accesskit();
+            harness.run();
+            let zoom = harness.ctx.zoom_factor() * 100.0;
+            assert!(
+                (zoom - percent as f32).abs() < 0.001,
+                "{start} {label}: {zoom}"
+            );
+            assert!(harness.query_by_label(&format!("{percent}%")).is_some());
+        }
+    }
+}
+
+#[test]
 fn toolbar_ui_zoom_stays_within_readable_bounds() {
     for (zoom, label) in [(2.0, "UI +"), (0.75, "UI −")] {
         let mut harness = Harness::new_state(|context, app| app.show(context), viewer());
