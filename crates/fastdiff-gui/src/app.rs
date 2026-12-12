@@ -613,8 +613,9 @@ impl ReviewTab {
         };
         let index = self.visible_files[target];
         self.tree.reveal(index);
-        if self.document_mode {
-            // Refreshes skip a file shown without its diff, so nothing else would replace it.
+        if self.document_mode || self.is_pull_request() {
+            // Refreshes skip a file shown without its diff, and a pull request has no automatic
+            // ones, so nothing else would replace what is on screen.
             self.select_file(index, false);
         } else {
             self.selected = Some(self.files[index].path.clone());

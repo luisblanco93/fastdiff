@@ -235,6 +235,18 @@ mod tests {
     }
 
     #[test]
+    fn the_next_file_of_a_pull_request_never_keeps_the_diff_of_the_one_before() {
+        let mut tab = super::super::tests::fixture();
+        tab.request.pull_request = Some(PullRequestSpec {
+            repository: None,
+            number: 1,
+        });
+        assert!(tab.presentation.is_some());
+        tab.navigate_file(true);
+        assert!(tab.presentation.is_none() && tab.loading);
+    }
+
+    #[test]
     fn threads_that_arrive_after_the_diff_show_up_and_survive_a_failed_refresh() {
         let mut app = viewer();
         app.tabs[0].request.pull_request = Some(PullRequestSpec {
