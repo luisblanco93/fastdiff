@@ -467,6 +467,7 @@ mod tests {
                     label: "Unstaged".into(),
                     patch: String::new(),
                     summary: None,
+                    images: None,
                     rows,
                 }],
             },

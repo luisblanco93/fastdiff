@@ -66,6 +66,7 @@ pub(super) fn fixture() -> ReviewTab {
             label: (*label).into(),
             patch: format!("{label} patch"),
             summary: None,
+            images: None,
             rows: vec![DiffRow {
                 kind: RowKind::Addition,
                 old_number: None,

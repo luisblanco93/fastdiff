@@ -1,6 +1,8 @@
 use crate::{
     CancelToken, CommittedComparison, Comparison, DiffDocument, Error, FileChange, GitPath,
-    MAX_DIFF_ROWS, MAX_PATCH_BYTES, MAX_SOURCE_BYTES, ReflogEntry, Result, View, patch,
+    MAX_DIFF_ROWS, MAX_PATCH_BYTES, MAX_SOURCE_BYTES, ReflogEntry, Result, View,
+    image::{AfterSide, attach, is_image_change},
+    patch,
     process::{GitOutput, checked, git_command, join_scoped, run},
 };
 use std::{
@@ -13,6 +15,7 @@ use std::{
     thread,
 };
 
+mod image;
 mod reflog;
 mod reflog_snapshot;
 mod unpushed;
@@ -44,15 +47,31 @@ struct BlobSizes {
 
 enum Fetched {
     Done(Comparison),
-    Patch { label: String, bytes: Vec<u8> },
+    Patch {
+        label: String,
+        bytes: Vec<u8>,
+        after: AfterSide,
+    },
 }
 
 impl Fetched {
-    fn finish(self, rows: usize) -> Comparison {
+    fn finish(self, rows: usize, change: &FileChange) -> Comparison {
         match self {
             Self::Done(comparison) => comparison,
-            Self::Patch { label, bytes } => {
-                patch::parse(&label, String::from_utf8_lossy(&bytes).into_owned(), rows)
+            Self::Patch {
+                label,
+                bytes,
+                after,
+            } => {
+                let mut comparison =
+                    patch::parse(&label, String::from_utf8_lossy(&bytes).into_owned(), rows);
+                attach(
+                    &mut comparison,
+                    &change.path,
+                    change.old_path.as_ref(),
+                    after,
+                );
+                comparison
             }
         }
     }
@@ -188,7 +207,7 @@ impl Repository {
         // afterwards, in display order, so the document matches the sequential result.
         for fetched in self.fetch_working(change, &targets, &mut metadata, cancel)? {
             let rows = remaining_rows(&comparisons);
-            comparisons.push(fetched.finish(rows));
+            comparisons.push(fetched.finish(rows, change));
         }
         Ok(DiffDocument { comparisons })
     }
@@ -312,10 +331,15 @@ impl Repository {
         if let Some(old) = &committed.old_path {
             old.relative_path()?;
         }
+        let image = is_image_change(&committed.path, committed.old_path.as_ref());
         let (oversized, patch) = self.speculative(
             metadata,
             cancel,
             || -> Result<bool> {
+                // An oversized picture is reported for its own side, not for the whole file.
+                if image {
+                    return Ok(false);
+                }
                 let base_path = committed.old_path.as_ref().unwrap_or(&committed.path);
                 let (base, head) = thread::scope(|scope| {
                     let base = scope.spawn(|| {
@@ -339,10 +363,11 @@ impl Repository {
                     "--unified=30",
                     "--find-renames",
                     "--no-relative",
-                    &committed.base,
-                    &committed.head,
-                    "--",
                 ]);
+                if image {
+                    command.arg("--full-index");
+                }
+                command.args([&committed.base, &committed.head, "--"]);
                 command.arg(committed.path.relative_path()?);
                 if let Some(old) = &committed.old_path {
                     command.arg(old.relative_path()?);
@@ -365,11 +390,18 @@ impl Repository {
             }
             result => checked(result?)?,
         };
-        Ok(patch::parse(
+        let mut comparison = patch::parse(
             "Unpushed",
             String::from_utf8_lossy(&bytes).into_owned(),
             MAX_DIFF_ROWS,
-        ))
+        );
+        attach(
+            &mut comparison,
+            &committed.path,
+            committed.old_path.as_ref(),
+            AfterSide::Blob,
+        );
+        Ok(comparison)
     }
 
     /// Fetch the staged and unstaged comparisons of one file with a single round of Git
@@ -396,8 +428,9 @@ impl Repository {
         }
         if !pending.is_empty() {
             let needs_index = |target: &WorkingTarget<'_>| !change.untracked || target.staged;
-            let need_index = pending.iter().any(|&index| needs_index(&targets[index]));
-            let need_head = pending.iter().any(|&index| targets[index].staged);
+            let image = is_image_change(&change.path, change.old_path.as_ref());
+            let need_index = !image && pending.iter().any(|&index| needs_index(&targets[index]));
+            let need_head = !image && pending.iter().any(|&index| targets[index].staged);
             let (sizes, outputs) = self.speculative(
                 metadata,
                 cancel,
@@ -471,6 +504,11 @@ impl Repository {
                 fetched[index] = Some(Fetched::Patch {
                     label: target.label.into(),
                     bytes,
+                    after: if target.staged {
+                        AfterSide::Blob
+                    } else {
+                        AfterSide::Worktree
+                    },
                 });
             }
         }
@@ -496,6 +534,10 @@ impl Repository {
             "--find-renames",
             "--no-relative",
         ]);
+        if is_image_change(&change.path, change.old_path.as_ref()) {
+            // Complete object IDs are what the image reader accepts.
+            command.arg("--full-index");
+        }
         if change.untracked && !staged {
             command.args(["--no-index", "--"]);
             command.arg(if cfg!(windows) { "NUL" } else { "/dev/null" });
@@ -614,7 +656,7 @@ impl Repository {
         cancel: &CancelToken,
     ) -> Result<bool> {
         cancel.check()?;
-        if staged {
+        if staged || is_image_change(&change.path, change.old_path.as_ref()) {
             return Ok(false);
         }
         let path = self.root.join(change.path.relative_path()?);

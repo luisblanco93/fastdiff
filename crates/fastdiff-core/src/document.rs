@@ -10,11 +10,32 @@ pub struct TextDocument {
 
 /// Read the requested name each time so atomic saves and disappearance are observed.
 pub fn read_document(path: impl AsRef<Path>, cancel: &CancelToken) -> Result<TextDocument> {
+    let path = path.as_ref();
+    let bytes = read_regular_file(path, true, cancel)?;
+    let text = decode_document(bytes)?;
+    Ok(TextDocument {
+        path: std::fs::canonicalize(path)?.to_string_lossy().into_owned(),
+        text,
+    })
+}
+
+/// Read at most `MAX_SOURCE_BYTES + 1` bytes of a regular file, so a caller can tell that the
+/// limit was exceeded. A caller that cannot trust the final component passes `follow_links:
+/// false`, which rejects a symbolic link instead of reading its destination.
+pub(crate) fn read_regular_file(
+    path: &Path,
+    follow_links: bool,
+    cancel: &CancelToken,
+) -> Result<Vec<u8>> {
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
-    let path = path.as_ref();
-    if !std::fs::metadata(path)?.is_file() {
+    let metadata = if follow_links {
+        std::fs::metadata(path)?
+    } else {
+        std::fs::symlink_metadata(path)?
+    };
+    if !metadata.is_file() {
         return Err(Error::Document(
             "Document path is not a regular file".into(),
         ));
@@ -25,7 +46,11 @@ pub fn read_document(path: impl AsRef<Path>, cancel: &CancelToken) -> Result<Tex
     {
         use std::os::unix::fs::OpenOptionsExt;
         // An atomic replacement with a FIFO must not block the loader.
-        options.custom_flags(libc::O_NONBLOCK);
+        let mut flags = libc::O_NONBLOCK;
+        if !follow_links {
+            flags |= libc::O_NOFOLLOW;
+        }
+        options.custom_flags(flags);
     }
     let file = options.open(path)?;
     if !file.metadata()?.is_file() {
@@ -39,11 +64,7 @@ pub fn read_document(path: impl AsRef<Path>, cancel: &CancelToken) -> Result<Tex
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
-    let text = decode_document(bytes)?;
-    Ok(TextDocument {
-        path: std::fs::canonicalize(path)?.to_string_lossy().into_owned(),
-        text,
-    })
+    Ok(bytes)
 }
 
 /// Takes the buffer so the ordinary UTF-8 case becomes the string without a copy.

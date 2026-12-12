@@ -164,6 +164,7 @@ impl PreparedDocument {
                     label: "Full file".into(),
                     patch: String::new(),
                     summary: None,
+                    images: None,
                     rows: source_rows,
                 }],
             },
@@ -1441,6 +1442,7 @@ mod tests {
                 label: "Unstaged".into(),
                 patch: String::new(),
                 summary: None,
+                images: None,
                 rows: vec![fastdiff_core::DiffRow {
                     kind: fastdiff_core::RowKind::Addition,
                     old_number: None,
