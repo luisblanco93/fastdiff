@@ -478,3 +478,65 @@ fn markdown_preview_lines_list_markers_up_with_their_item_text() {
         circles[0]
     );
 }
+
+#[test]
+fn pull_request_markdown_has_one_preview_toggle_that_is_disabled_for_deleted_files() {
+    let change = |path: &str, status: &str| FileChange {
+        path: GitPath(path.as_bytes().to_vec()),
+        old_path: None,
+        committed: Some(fastdiff_core::CommittedComparison {
+            base: "a".repeat(40),
+            head: "b".repeat(40),
+            path: GitPath(path.as_bytes().to_vec()),
+            old_path: None,
+            status: status.into(),
+        }),
+        staged: false,
+        unstaged: false,
+        untracked: false,
+        conflict: false,
+        status: status.into(),
+    };
+    let mut app = repository_viewer("README.md");
+    app.tabs[0].request.pull_request = Some(fastdiff_core::PullRequestSpec {
+        repository: None,
+        number: 5,
+    });
+    app.tabs[0].files = Arc::new(vec![
+        change("README.md", "M"),
+        change("gone.md", "D"),
+        change("main.rs", "M"),
+    ]);
+    let mut harness = harness(app);
+    let preview = || (egui::accesskit::Role::Button, "Preview");
+    assert!(
+        !harness
+            .get_by_role_and_label(preview().0, preview().1)
+            .accesskit_node()
+            .is_disabled()
+    );
+    harness.get_by_label("Preview").click();
+    harness.run_steps(3);
+    assert!(harness.state().tabs[0].document_mode);
+    inject_document(&mut harness, "/repo/README.md", "# Title\n\nbody");
+    // One toggle: no Source button, and Full file / Git Diff stay out of a pull request tab.
+    assert!(harness.query_by_label("Title").is_some());
+    assert!(harness.query_by_label("Source").is_none());
+    assert!(harness.query_by_label("Full file").is_none());
+    harness.key_press_modifiers(CTRL_SHIFT, egui::Key::V);
+    harness.run_steps(3);
+    assert!(!harness.state().tabs[0].document_mode);
+    harness.key_press_modifiers(CTRL_SHIFT, egui::Key::V);
+    harness.run_steps(3);
+    assert!(harness.state().tabs[0].document_mode);
+
+    // Switching files returns to the diff; a deleted file has nothing to preview.
+    harness.state_mut().tabs[0].select_file(1, false);
+    harness.run_steps(3);
+    assert!(!harness.state().tabs[0].document_mode);
+    let button = harness.get_by_role_and_label(preview().0, preview().1);
+    assert!(button.accesskit_node().is_disabled());
+    harness.state_mut().tabs[0].select_file(2, false);
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Preview").is_none());
+}

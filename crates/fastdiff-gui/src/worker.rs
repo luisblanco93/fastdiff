@@ -12,7 +12,8 @@ use std::{
 
 use fastdiff_cli::{Backend, OpenRequest, OpenTarget};
 use fastdiff_core::{
-    CancelToken, DiffDocument, FileChange, PullRequestInfo, ReflogList, ReflogRequest, View,
+    CancelToken, DiffDocument, FileChange, GitPath, PullRequestInfo, ReflogList, ReflogRequest,
+    View,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -373,6 +374,12 @@ enum Command {
         path: String,
         view: View,
     },
+    /// A file as stored in a commit: the pull request version of a Markdown file.
+    CommittedDocument {
+        generation: u64,
+        commit: String,
+        path: GitPath,
+    },
     Refresh {
         generation: u64,
         view: View,
@@ -521,6 +528,14 @@ impl Worker {
             generation,
             path,
             view,
+        });
+    }
+
+    pub fn committed_document(&self, generation: u64, commit: String, path: GitPath) {
+        self.submit(Command::CommittedDocument {
+            generation,
+            commit,
+            path,
         });
     }
 
@@ -803,6 +818,48 @@ fn run_with_discovery(
                 next_poll = Instant::now();
             }
 
+            Some((
+                Command::CommittedDocument {
+                    generation: requested,
+                    commit,
+                    path,
+                },
+                token,
+            )) => {
+                generation = requested;
+                document_path = None;
+                if let Some(watcher) = &mut watcher {
+                    report_watch_diagnostics(watcher.update_document(None, &token));
+                }
+                match backend.committed_document(&commit, &path, &token) {
+                    Ok(text) if !token.is_cancelled() => {
+                        let document =
+                            Arc::new(PreparedDocument::from_text(text.path, text.text, &token));
+                        if token.is_cancelled() {
+                            continue;
+                        }
+                        current_document = Some(Arc::clone(&document));
+                        emit(
+                            &shared,
+                            &context,
+                            Event::Diff {
+                                generation,
+                                document,
+                            },
+                        );
+                        first_diff_shown = true;
+                    }
+                    Err(error) if !token.is_cancelled() => emit(
+                        &shared,
+                        &context,
+                        Event::Error {
+                            generation,
+                            message: error.to_string(),
+                        },
+                    ),
+                    _ => {}
+                }
+            }
             Some((
                 Command::Refresh {
                     generation: requested,

@@ -1,9 +1,10 @@
 //! What a pull request tab shows: its name in the tab strip, the toolbar button, the header above
 //! the changes, and the status bar entry.
 use super::ReviewTab;
+use crate::render::markdown::is_markdown_path;
 use crate::sidebar::pull_request_icon;
 use egui::{Align, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2, vec2};
-use fastdiff_core::{PullRequestInfo, PullRequestSpec};
+use fastdiff_core::{FileChange, GitPath, PullRequestInfo, PullRequestSpec};
 
 /// The glyph's size in the tab strip, toolbar button, header and status bar.
 const GLYPH_SIZE: f32 = 11.0;
@@ -41,6 +42,98 @@ impl ReviewTab {
                 None => format!("Pull request #{number}"),
             },
         )
+    }
+
+    fn selected_change(&self) -> Option<&FileChange> {
+        let selected = self.selected.as_ref()?;
+        self.files.iter().find(|file| &file.path == selected)
+    }
+
+    /// A Markdown file of the pull request can be previewed rendered.
+    pub(super) fn pull_request_preview_offered(&self) -> bool {
+        self.is_pull_request()
+            && self.selected_change().is_some_and(|file| {
+                file.committed.is_some() && is_markdown_path(&file.path.display())
+            })
+    }
+
+    /// The head commit and path of the selected Markdown file, unless the pull request deletes it.
+    fn preview_target(&self) -> Option<(String, GitPath)> {
+        let file = self
+            .selected_change()
+            .filter(|_| self.pull_request_preview_offered())?;
+        let committed = file.committed.as_ref()?;
+        (!committed.status.starts_with('D')).then(|| (committed.head.clone(), file.path.clone()))
+    }
+
+    /// Preview on loads the head version of the file rendered; off returns to the diff. Switching
+    /// to another file turns it off, so the tree always opens a file's diff first.
+    pub(super) fn toggle_pull_request_preview(&mut self) {
+        if self.document_mode {
+            let selected = self.selected.clone();
+            let index = selected.and_then(|path| self.files.iter().position(|f| f.path == path));
+            match index {
+                Some(index) => self.select_file(index, false),
+                None => {
+                    self.document_mode = false;
+                    self.markdown.clear();
+                }
+            }
+        } else {
+            self.show_pull_request_preview(false);
+        }
+    }
+
+    /// Loads the selected file's head version. `keep` leaves what is on screen until it arrives.
+    fn show_pull_request_preview(&mut self, keep: bool) -> bool {
+        let Some((commit, path)) = self.preview_target() else {
+            return false;
+        };
+        self.document_mode = true;
+        self.markdown.set_source(false);
+        self.generation += 1;
+        self.loading = true;
+        self.provisional = false;
+        self.error = None;
+        if !keep {
+            self.presentation = None;
+            self.clear_search_results();
+        }
+        if let Some(worker) = &self.worker {
+            worker.committed_document(self.generation, commit, path);
+        }
+        true
+    }
+
+    /// A refreshed pull request may have a new head: read the preview again from it.
+    pub(super) fn reload_pull_request_preview(&mut self) -> bool {
+        self.show_pull_request_preview(true)
+    }
+
+    /// The path row's one Preview toggle.
+    pub(super) fn pull_request_preview_button(&mut self, ui: &mut Ui) {
+        let target = self.preview_target();
+        let rendered =
+            self.document_mode && !self.markdown.is_source() && !self.markdown.is_too_large();
+        let hover = if target.is_some() {
+            Self::markdown_hover()
+        } else {
+            "This pull request deletes the file".to_owned()
+        };
+        let response = ui
+            .add_enabled(
+                target.is_some(),
+                egui::Button::selectable(rendered, "Preview"),
+            )
+            .on_hover_text(hover);
+        if response.clicked() {
+            if self.document_mode && self.markdown.is_source() {
+                // A search switched to the source; Preview brings the rendering back.
+                self.markdown.set_source(false);
+            } else {
+                self.toggle_pull_request_preview();
+            }
+        }
     }
 
     /// The status bar text: the pull request's source branch, or its number until that is known.

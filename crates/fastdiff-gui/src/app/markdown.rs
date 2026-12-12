@@ -21,6 +21,10 @@ impl ReviewTab {
     /// The request that opens `link`, a local link in the Markdown file shown by this tab, as a
     /// document tab. `None` when the link names no file or the tab shows no file.
     pub(super) fn link_request(&self, link: &str) -> Option<OpenRequest> {
+        // The preview shows the pull request's version; the working tree is not what it links to.
+        if self.is_pull_request() {
+            return None;
+        }
         let style = self.path_style();
         let root = self.has_repository.then_some(self.root.as_str());
         let document = if self.request.target == OpenTarget::Document {
@@ -96,7 +100,11 @@ impl ReviewTab {
     }
 
     pub(super) fn toggle_markdown(&mut self) {
-        if self.markdown_selectable() {
+        if self.is_pull_request() {
+            if self.document_mode || self.pull_request_preview_offered() {
+                self.toggle_pull_request_preview();
+            }
+        } else if self.markdown_selectable() {
             self.open_markdown_rendered();
         } else if self.markdown_eligible() {
             self.markdown.set_source(!self.markdown.is_source());
@@ -130,7 +138,7 @@ impl ReviewTab {
         }
     }
 
-    fn markdown_hover() -> String {
+    pub(super) fn markdown_hover() -> String {
         shortcuts::binding_label("Markdown preview (Ctrl+Shift+V)")
     }
 }

@@ -203,7 +203,7 @@ impl ReviewTab {
         }
         self.loading = true;
         self.error = None;
-        if self.document_mode {
+        if self.document_mode && !self.is_pull_request() {
             self.load_document();
         } else if let Some(worker) = &self.worker {
             worker.refresh(self.generation, self.view);
@@ -342,7 +342,13 @@ impl ReviewTab {
                         self.visible_files = self.tree.filtered_files(&self.filter);
                     }
                     if self.document_mode {
-                        continue;
+                        // A pull request's preview follows its new head; a file the pull request
+                        // no longer previews falls back to the diff below.
+                        if !self.is_pull_request() || self.reload_pull_request_preview() {
+                            continue;
+                        }
+                        self.document_mode = false;
+                        self.markdown.clear();
                     }
                     let selected_index = self
                         .selected
@@ -1005,7 +1011,7 @@ impl Fastdiff {
             });
         });
         let maximum_sidebar = (context.content_rect().width() * 0.4).max(1.0);
-        if tab.has_repository && (!tab.document_mode || tab.reflog_open) {
+        if tab.has_repository && (!tab.document_mode || tab.is_pull_request() || tab.reflog_open) {
             egui::SidePanel::left("files")
                 .resizable(true)
                 .default_width(260.0_f32.min(maximum_sidebar))
@@ -1264,11 +1270,13 @@ impl Fastdiff {
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
                 Self::copy_menu(tab, ui);
-                if tab.markdown_eligible() {
+                if tab.markdown_eligible() && !tab.is_pull_request() {
                     tab.markdown_mode_buttons(ui);
                 } else {
                     if tab.markdown_selectable() {
                         tab.markdown_open_button(ui);
+                    } else if tab.pull_request_preview_offered() {
+                        tab.pull_request_preview_button(ui);
                     }
                     ui.add_enabled_ui(!tab.document_mode, |ui| {
                         for (label, value) in [("Unified", true), ("Side by side", false)] {
