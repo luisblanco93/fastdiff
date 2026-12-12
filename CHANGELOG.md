@@ -14,6 +14,10 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 
 - **Source** replaces **Full file** and **Git Diff**. It is available for every file in the changes list and shows the file without its diff; Markdown files also keep **Preview**. The changes list now stays visible beside the file; click **Side by side**, **Unified**, a Git view, or a file in the list, or press Ctrl+1–4, to return to the changes. A tab opened for one file with `fastdiff <file>` now shows only that file; open the repository to see its diff.
 
+### Fixed
+
+- Double-clicking to select a line no longer needs two very quick clicks, and an extra quick click no longer clears the selection.
+
 ## [1.4.2] - 2026-12-09
 
 ### Added

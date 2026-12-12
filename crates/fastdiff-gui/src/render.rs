@@ -16,6 +16,7 @@ pub(crate) mod selection;
 #[cfg(test)]
 mod selection_tests;
 use cells::draw_row;
+pub(crate) use interaction::configure_clicks;
 use responsive::{HorizontalOffsets, anchor_index, smooth_offset};
 
 const UNIFIED_BELOW_WIDTH: f32 = 640.0;

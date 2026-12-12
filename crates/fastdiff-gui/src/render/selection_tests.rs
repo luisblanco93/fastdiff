@@ -394,6 +394,41 @@ fn double_click_selects_line_and_shift_click_extends_it_in_reverse() {
 }
 
 #[test]
+fn slow_and_repeated_clicks_select_the_line_also_on_a_space_or_past_its_end() {
+    let line = "let old_3 = 1;";
+    // Frames between clicks at 60 per second: quick, and close to the Windows default.
+    for (pause, clicks) in [(1, 2), (24, 2), (1, 3), (1, 4)] {
+        for offset in [25.0, 44.0, 250.0] {
+            let mut harness = harness();
+            super::configure_clicks(&harness.ctx);
+            let at = harness.get_by_label(line).rect().left_center() + egui::vec2(offset, 0.0);
+            for _ in 0..clicks {
+                harness.run_steps(pause);
+                pointer(&mut harness, at, egui::PointerButton::Primary, true);
+                pointer(&mut harness, at, egui::PointerButton::Primary, false);
+            }
+            assert_eq!(
+                harness.state().selection.text(&harness.state().document),
+                line,
+                "pause {pause}, {clicks} clicks, offset {offset}"
+            );
+        }
+    }
+    // Quick single clicks on two different lines are not a double click.
+    let mut harness = harness();
+    super::configure_clicks(&harness.ctx);
+    for label in [line, "let old_5 = 1;"] {
+        let at = harness.get_by_label(label).rect().left_center() + egui::vec2(25.0, 0.0);
+        pointer(&mut harness, at, egui::PointerButton::Primary, true);
+        pointer(&mut harness, at, egui::PointerButton::Primary, false);
+    }
+    assert_eq!(
+        harness.state().selection.text(&harness.state().document),
+        ""
+    );
+}
+
+#[test]
 fn menu_copy_is_disabled_without_selected_text() {
     let mut harness = harness();
     let start = harness.get_by_label("let old_1 = 1;").rect().left_center();

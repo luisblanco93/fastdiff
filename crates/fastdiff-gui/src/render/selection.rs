@@ -46,9 +46,19 @@ pub struct Selection {
     pub active: Option<(usize, Pane)>,
     pub range: Option<(Point, Point)>,
     pub dragging: bool,
+    /// The last press followed another one on the same line, so it may complete a double click.
+    pub repeated_click: bool,
 }
 
 impl Selection {
+    /// Whether the selection starts or ends on this line of this pane.
+    pub fn touches(&self, comparison: usize, pane: Pane, row: usize) -> bool {
+        self.active == Some((comparison, pane))
+            && self
+                .range
+                .is_some_and(|(anchor, focus)| anchor.row == row || focus.row == row)
+    }
+
     pub fn begin(
         &mut self,
         document: &PreparedDocument,
@@ -95,6 +105,7 @@ impl Selection {
             active: Some((comparison, pane)),
             range: Some(range),
             dragging: !double_click,
+            repeated_click: false,
         };
     }
 
@@ -143,6 +154,7 @@ impl Selection {
             active: Some((comparison, pane)),
             range,
             dragging: false,
+            repeated_click: false,
         };
     }
 
