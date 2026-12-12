@@ -104,7 +104,7 @@ def cache_directories(root: Path, host: str) -> list[Path]:
     try:
         check_path(cache.parent)
         check_tree(cache)
-    except ValueError as error:
+    except (ValueError, OSError) as error:
         print(f"fastdiff: leaving {cache} in place: {error}", file=sys.stderr)
         return []
     return [cache]
@@ -113,13 +113,17 @@ def cache_directories(root: Path, host: str) -> list[Path]:
 def remove_tree(directory: Path) -> None:
     """Remove a tree, including the read-only files Git creates (they block deletion on Windows)."""
     def clear_read_only(function, path, error):
-        os.chmod(path, stat.S_IWRITE)
-        function(path)
+        if not os.path.isdir(path):  # A directory keeps its mode: stripping it would block the retry.
+            os.chmod(path, stat.S_IWRITE)
+        try:
+            function(path)
+        except FileNotFoundError:
+            pass
 
     if sys.version_info >= (3, 12):
         shutil.rmtree(directory, onexc=clear_read_only)
     else:
-        shutil.rmtree(directory, onerror=lambda function, path, info: clear_read_only(function, path, info))
+        shutil.rmtree(directory, onerror=clear_read_only)
 
 
 def uninstall(host: str, root: Path) -> None:

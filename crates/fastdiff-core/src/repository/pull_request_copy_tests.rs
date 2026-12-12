@@ -143,7 +143,7 @@ fn fourth_copy_removes_the_oldest_unused_one_and_keeps_copies_in_use() {
     let cache = tempfile::tempdir().unwrap();
     let cancel = CancelToken::default();
     let open = |slug: &str| open_copy(cache.path(), slug, "file:///nowhere", &cancel).unwrap();
-    let exists = |slug: &str| cache.path().join(slug).join(".git").is_dir();
+    let exists = |slug: &str| cache.path().join(REPOS).join(slug).join(".git").is_dir();
 
     let in_use = open("a/one");
     drop(open("b/two"));
@@ -197,4 +197,54 @@ fn local_repository_with_a_matching_remote_is_used_without_a_copy() {
             .unwrap();
     assert!(!repository.is_pull_request_copy());
     assert_eq!(repository.root(), local.path().canonicalize().unwrap());
+}
+
+#[test]
+fn unusual_names_get_safe_folders_and_still_count_toward_the_limit() {
+    for (name, folder) in [
+        ("Octo", "octo"),
+        (".github", ".github"),
+        ("CON", "~con"),
+        ("nul.txt", "~nul.txt"),
+        ("Com1", "~com1"),
+        ("com10", "com10"),
+        ("repo.", "repo.~"),
+    ] {
+        assert_eq!(folder_name(name), folder, "{name}");
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let cancel = CancelToken::default();
+    // `lock` as an owner must not collide with the cache lock file.
+    for slug in [
+        "lock/.github",
+        "a/.github",
+        "b/.github",
+        "c/.github",
+        "d/.github",
+    ] {
+        drop(open_copy(cache.path(), slug, "file:///nowhere", &cancel).unwrap());
+        sleep(Duration::from_millis(20));
+    }
+    assert_eq!(list_copies(cache.path()).len(), MAX_COPIES);
+    assert!(cache.path().join(CACHE_LOCK).is_file());
+}
+
+#[test]
+fn an_older_copy_is_updated_when_reused() {
+    let cache = tempfile::tempdir().unwrap();
+    let cancel = CancelToken::default();
+    let first = open_copy(cache.path(), "octo/repo", "file:///nowhere", &cancel).unwrap();
+    let root = first.root().to_path_buf();
+    drop(first);
+    git(&root, &["config", "--unset", VERSION_KEY]);
+    git(&root, &["config", "--unset", "core.askPass"]);
+    drop(open_copy(cache.path(), "octo/repo", "file:///nowhere", &cancel).unwrap());
+    assert_eq!(
+        git_text(&root, &["config", "--get", VERSION_KEY]).trim(),
+        COPY_VERSION
+    );
+    assert_eq!(
+        git_text(&root, &["config", "--get", "credential.interactive"]).trim(),
+        "false"
+    );
 }

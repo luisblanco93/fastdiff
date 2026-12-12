@@ -31,6 +31,12 @@ const CACHE_LOCK: &str = "lock";
 const COPY_LOCK: &str = "fastdiff.lock";
 const REMOVING: &str = ".removing";
 const CREATING: &str = ".creating";
+/// Copies sit in `repos/<owner>/<repo>`, so no repository name can collide with the lock file or
+/// the housekeeping folders beside it.
+const REPOS: &str = "repos";
+/// Raised when the settings written to a copy change; an older copy is updated when reused.
+const COPY_VERSION: &str = "1";
+const VERSION_KEY: &str = "fastdiff.copyversion";
 /// Credentials come from the user's Git configuration first, then from the GitHub CLI.
 const GH_CREDENTIAL_KEY: &str = "credential.https://github.com.helper";
 const GH_CREDENTIAL_HELPER: &str = "!gh auth git-credential";
@@ -145,23 +151,29 @@ pub(crate) fn open_copy(
         .ok_or_else(|| Error::InvalidData("invalid pull request".into()))?;
     fs::create_dir_all(cache_root)?;
     let cache_lock = lock_file(&cache_root.join(CACHE_LOCK), cancel, false)?;
-    sweep(cache_root);
+    sweep_creating(cache_root);
 
     let target = cache_root
-        .join(owner.to_ascii_lowercase())
-        .join(repo.to_ascii_lowercase());
-    if !target.join(".git").is_dir() {
-        create_copy(cache_root, &target, url, cancel).map_err(|error| match error {
-            Error::Git(message) => failed(message),
-            Error::Io(error) => failed(error.to_string()),
-            error => error,
-        })?;
-    }
+        .join(REPOS)
+        .join(folder_name(owner))
+        .join(folder_name(repo));
+    let prepared = if target.join(".git").is_dir() {
+        update_copy(&target, url, cancel)
+    } else {
+        create_copy(cache_root, &target, url, cancel)
+    };
+    prepared.map_err(|error| match error {
+        Error::Git(message) => failed(message),
+        Error::Io(error) => failed(error.to_string()),
+        error => error,
+    })?;
     let lock = lock_file(&target.join(".git").join(COPY_LOCK), cancel, true)?;
     lock.set_modified(SystemTime::now())?;
     let root = target.canonicalize()?;
     evict(cache_root, &target);
+    // Deleting can take a while; other processes need the cache lock to open their copies.
     drop(cache_lock);
+    purge_removing(cache_root);
     Ok(Repository::from_root(
         root,
         Some(Arc::new(CopyInfo {
@@ -196,19 +208,56 @@ fn configure_copy(folder: &Path, url: &str, cancel: &CancelToken) -> Result<()> 
     // No template means no sample hooks; none of this runs from the remote either.
     command.args(["init", "--quiet", "--template=", "."]);
     checked(run(command, OUTPUT_LIMIT, cancel)?)?;
+    write_settings(folder, url, cancel)
+}
+
+/// Brings a copy made by an older fastdiff up to date; a current copy costs one Git call.
+fn update_copy(folder: &Path, url: &str, cancel: &CancelToken) -> Result<()> {
+    let mut command = git_command(folder);
+    command.args(["config", "--local", "--get", VERSION_KEY]);
+    let output = run(command, OUTPUT_LIMIT, cancel)?;
+    if String::from_utf8_lossy(&output.stdout).trim() == COPY_VERSION {
+        return Ok(());
+    }
+    write_settings(folder, url, cancel)
+}
+
+/// The version marker goes last, so an interrupted write is repeated on the next open. Nothing
+/// may ask for input: a prompt would show a window in the middle of loading a tab.
+fn write_settings(folder: &Path, url: &str, cancel: &CancelToken) -> Result<()> {
     for (key, value) in [
         ("remote.origin.url", url),
         ("remote.origin.promisor", "true"),
         ("remote.origin.partialclonefilter", "blob:none"),
         (GH_CREDENTIAL_KEY, GH_CREDENTIAL_HELPER),
+        ("credential.interactive", "false"),
+        ("core.askPass", ""),
         ("gc.auto", "0"),
         ("maintenance.auto", "false"),
+        (VERSION_KEY, COPY_VERSION),
     ] {
         let mut command = git_command(folder);
         command.args(["config", "--local", key, value]);
         checked(run(command, OUTPUT_LIMIT, cancel)?)?;
     }
     Ok(())
+}
+
+/// The folder name of an owner or repository: lower case, and safe on Windows, where `con`, `nul`
+/// and similar names are devices and a trailing dot is dropped. `~` is not a GitHub name
+/// character, so the marker cannot collide with another repository.
+fn folder_name(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.split('.').next().unwrap_or_default();
+    let device = matches!(stem, "con" | "prn" | "aux" | "nul")
+        || (stem.len() == 4
+            && (stem.starts_with("com") || stem.starts_with("lpt"))
+            && stem.as_bytes()[3].is_ascii_digit());
+    match (device, lower.ends_with('.')) {
+        (true, _) => format!("~{lower}"),
+        (false, true) => format!("{lower}~"),
+        (false, false) => lower,
+    }
 }
 
 /// Opens (creating) a lock file and locks it, polling so a cancelled open does not wait.
@@ -257,10 +306,10 @@ fn evict(cache_root: &Path, keep: &Path) {
     }
 }
 
-/// `<owner>/<repo>` folders with when they were last opened; unknown ages sort first.
+/// `repos/<owner>/<repo>` folders with when they were last opened; unknown ages sort first.
 fn list_copies(cache_root: &Path) -> Vec<(SystemTime, PathBuf)> {
     let mut copies = Vec::new();
-    for owner in subfolders(cache_root) {
+    for owner in subfolders(&cache_root.join(REPOS)) {
         for folder in subfolders(&owner) {
             let opened = fs::metadata(folder.join(".git").join(COPY_LOCK))
                 .and_then(|metadata| metadata.modified())
@@ -277,25 +326,30 @@ fn subfolders(folder: &Path) -> Vec<PathBuf> {
     };
     entries
         .filter_map(|entry| entry.ok())
-        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .map(|entry| entry.path())
         .collect()
 }
 
 /// Returns `false` when a tab uses the copy. The folder is renamed away first, so a failed
-/// deletion leaves no half-deleted copy that could be reused; `sweep` retries it.
+/// deletion leaves no half-deleted copy that could be reused; `purge_removing` finishes it.
 fn remove_copy(cache_root: &Path, folder: &Path) -> Result<bool> {
     let lock_path = folder.join(".git").join(COPY_LOCK);
-    if let Ok(lock) = OpenOptions::new().read(true).open(&lock_path) {
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Ok(false),
-            Err(TryLockError::Error(error)) => return Err(error.into()),
+    match OpenOptions::new().read(true).open(&lock_path) {
+        Ok(lock) => {
+            match lock.try_lock() {
+                Ok(()) => {}
+                Err(TryLockError::WouldBlock) => return Ok(false),
+                Err(TryLockError::Error(error)) => return Err(error.into()),
+            }
+            // Windows refuses to rename a folder that has an open file, so release it first.
+            // Nobody can start using the copy meanwhile: that needs the cache lock the caller
+            // holds.
+            drop(lock);
         }
-        // Windows refuses to rename a folder that has an open file, so release it first. Nobody
-        // can start using the copy meanwhile: that needs the cache lock held by the caller.
-        drop(lock);
+        // A copy that never got its lock file was interrupted before anyone used it.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
     let removing = cache_root.join(REMOVING);
     fs::create_dir_all(&removing)?;
@@ -304,29 +358,34 @@ fn remove_copy(cache_root: &Path, folder: &Path) -> Result<bool> {
     if let Some(owner) = folder.parent() {
         let _ = fs::remove_dir(owner);
     }
-    if let Err(error) = remove_tree(&moved) {
-        eprintln!(
-            "fastdiff: could not finish deleting {}: {error}",
-            moved.display()
-        );
-    }
     Ok(true)
 }
 
-/// Finishes deletions and creations that an earlier run left behind. Needs the cache lock.
-fn sweep(cache_root: &Path) {
-    for name in [REMOVING, CREATING] {
-        let folder = cache_root.join(name);
-        let Ok(entries) = fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries.filter_map(|entry| entry.ok()) {
-            if let Err(error) = remove_tree(&entry.path()) {
-                eprintln!(
-                    "fastdiff: could not delete {}: {error}",
-                    entry.path().display()
-                );
-            }
+/// Deletes what an interrupted creation left behind. Needs the cache lock, which no creation
+/// outlives.
+fn sweep_creating(cache_root: &Path) {
+    delete_entries(&cache_root.join(CREATING));
+}
+
+/// Finishes the deletions started by [`remove_copy`], also those of earlier or concurrent runs.
+/// Runs without the cache lock: a renamed folder is never used again.
+fn purge_removing(cache_root: &Path) {
+    delete_entries(&cache_root.join(REMOVING));
+}
+
+fn delete_entries(folder: &Path) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.filter_map(|entry| entry.ok()) {
+        match remove_tree(&entry.path()) {
+            Ok(()) => {}
+            // Another process deleted it first.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => eprintln!(
+                "fastdiff: could not delete {}: {error}",
+                entry.path().display()
+            ),
         }
     }
 }

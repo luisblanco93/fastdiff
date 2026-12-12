@@ -356,7 +356,14 @@ impl Repository {
             .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c"])
             .arg(format!("core.hooksPath={NULL_DEVICE}"));
         if self.copy.is_some() {
-            command.env("GCM_INTERACTIVE", "never");
+            // No credential or passphrase window: an editor's terminal exports GIT_ASKPASS, and
+            // empty values stop Git and ssh from using any askpass program.
+            command
+                .args(["-c", "core.askPass="])
+                .env("GCM_INTERACTIVE", "never")
+                .env("GIT_ASKPASS", "")
+                .env("SSH_ASKPASS", "")
+                .env("SSH_ASKPASS_REQUIRE", "never");
         }
         command
     }
