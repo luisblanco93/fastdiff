@@ -3,7 +3,8 @@
 //! The text comes from rows the GUI already received, so no helper protocol change is needed and
 //! nothing here reads files or the network. Images degrade because no file or HTTP loader exists.
 
-use super::markdown_blocks::{BlockKind, MarkdownBlock, split_blocks};
+use super::markdown_blocks::{BlockKind, MarkdownBlock};
+use super::markdown_front_matter::{self, Row, split_document};
 use crate::worker::PreparedDocument;
 use egui::layers::ShapeIdx;
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
@@ -100,7 +101,9 @@ fn preview_sizes(font_size: f32) -> (f32, f32, f32) {
 }
 
 /// Scales the preview text styles in `style`. Body and Heading switch to `family` when given
-/// (H2 to H6 use Body); Monospace keeps its family so code stays monospaced.
+/// (H2 to H6 use Body); Monospace keeps its family so code stays monospaced. Plain text takes the
+/// color of an open control: the Default theme's own text color suits labels but is too dim to
+/// read pages of, and in the other themes the two are the same.
 fn apply_preview_style(style: &mut egui::Style, font_size: f32, family: Option<egui::FontFamily>) {
     let (body, mono, heading) = preview_sizes(font_size);
     for (text_style, size) in [
@@ -119,6 +122,8 @@ fn apply_preview_style(style: &mut egui::Style, font_size: f32, family: Option<e
         }
     }
     style.spacing.item_spacing.y += PREVIEW_BLOCK_SPACING;
+    let widgets = &mut style.visuals.widgets;
+    widgets.noninteractive.fg_stroke.color = widgets.open.text_color();
 }
 
 /// Whether a link destination names a local file rather than a URL: it has no scheme. A single
@@ -316,6 +321,7 @@ pub(crate) struct MarkdownView {
     source: bool,
     // A `Weak` keeps the allocation reserved, so a later document cannot reuse the address.
     built_from: Option<Weak<PreparedDocument>>,
+    front_matter: Vec<Row>,
     blocks: Vec<MarkdownBlock>,
     too_large: bool,
 }
@@ -343,6 +349,7 @@ impl MarkdownView {
 
     /// Drops the rendered text without changing the chosen mode.
     pub(crate) fn clear(&mut self) {
+        self.front_matter = Vec::new();
         self.blocks = Vec::new();
         self.built_from = None;
         self.too_large = false;
@@ -365,6 +372,7 @@ impl MarkdownView {
                 .map_or(&[][..], |comparison| comparison.rows.as_slice());
             let bytes = rows.iter().map(|row| row.right.len() + 1).sum::<usize>();
             self.too_large = !fits_render_limit(bytes);
+            self.front_matter = Vec::new();
             self.blocks = Vec::new();
             if !self.too_large {
                 let mut text = String::with_capacity(bytes);
@@ -374,7 +382,7 @@ impl MarkdownView {
                     }
                     text.push_str(&row.right);
                 }
-                self.blocks = split_blocks(&text);
+                (self.front_matter, self.blocks) = split_document(&text);
             }
             self.built_from = Some(Arc::downgrade(document));
         }
@@ -397,7 +405,7 @@ impl MarkdownView {
         let first_new = ui.ctx().output(|output| output.commands.len());
         let family = super::markdown_font::preview_font_family(ui.ctx());
         let (body, _, _) = preview_sizes(font_size);
-        let (cache, blocks) = (&mut self.cache, &self.blocks);
+        let (cache, rows, blocks) = (&mut self.cache, &self.front_matter, &self.blocks);
         egui::ScrollArea::vertical()
             .id_salt(id)
             .auto_shrink([false, false])
@@ -409,6 +417,7 @@ impl MarkdownView {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
                     apply_preview_style(ui.style_mut(), font_size, family);
                     ui.add_space(PREVIEW_VERTICAL_MARGIN);
+                    markdown_front_matter::show_table(ui, rows);
                     let mut previous = None;
                     for (index, block) in blocks.iter().enumerate() {
                         // Added here, not at the end of the previous block: space inside a block
@@ -440,6 +449,7 @@ impl MarkdownView {
 
 #[cfg(test)]
 mod tests {
+    use super::super::markdown_blocks::split_blocks;
     use super::*;
     use fastdiff_core::CancelToken;
 
@@ -755,12 +765,18 @@ mod tests {
     }
 
     #[test]
-    fn preview_style_changes_only_the_text_sizes_and_block_spacing() {
+    fn preview_style_changes_only_text_sizes_block_spacing_and_text_color() {
         let mut style = egui::Style::default();
         let family = style.text_styles[&egui::TextStyle::Body].family.clone();
         let small = style.text_styles[&egui::TextStyle::Small].clone();
         let spacing = style.spacing.item_spacing;
+        let text_color = style.visuals.text_color();
         apply_preview_style(&mut style, 13.0, None);
+        assert_ne!(style.visuals.text_color(), text_color);
+        assert_eq!(
+            style.visuals.text_color(),
+            style.visuals.widgets.open.text_color()
+        );
         let (body, mono, heading) = preview_sizes(13.0);
         assert_eq!(style.text_styles[&egui::TextStyle::Body].size, body);
         assert_eq!(style.text_styles[&egui::TextStyle::Body].family, family);

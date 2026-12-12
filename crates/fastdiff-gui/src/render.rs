@@ -11,6 +11,7 @@ mod interaction;
 pub(crate) mod markdown;
 pub(crate) mod markdown_blocks;
 pub(crate) mod markdown_font;
+mod markdown_front_matter;
 mod responsive;
 pub(crate) mod selection;
 #[cfg(test)]
