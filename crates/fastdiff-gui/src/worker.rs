@@ -1909,6 +1909,83 @@ mod tests {
     }
 
     #[test]
+    fn changed_pictures_are_fetched_per_side_and_a_failing_side_spares_the_other() {
+        let directory = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let output = ProcessCommand::new("git")
+                .args(args)
+                .current_dir(directory.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.invalid"]);
+        let path = directory.path().join("logo.png");
+        ::image::RgbaImage::new(10, 6).save(&path).unwrap();
+        git(&["add", "logo.png"]);
+        git(&["commit", "-qm", "picture"]);
+        ::image::RgbaImage::new(20, 12).save(&path).unwrap();
+        let worker = Worker::spawn(
+            OpenRequest {
+                target: OpenTarget::Repository,
+                repository: directory.path().to_string_lossy().into_owned(),
+                file: None,
+                view: View::All,
+                wsl: None,
+                theme: false,
+                color_theme: None,
+            },
+            egui::Context::default(),
+        );
+        worker.refresh(1, View::All);
+        let Event::Status { files, .. } =
+            wait_event(&worker, 1, |event| matches!(event, Event::Status { .. }))
+        else {
+            panic!("Expected status");
+        };
+        worker.diff(2, View::All, files[0].clone());
+        let Event::Diff { document, .. } =
+            wait_event(&worker, 2, |event| matches!(event, Event::Diff { .. }))
+        else {
+            panic!("Expected a diff");
+        };
+        assert!(document.has_images() && !document.retry_images);
+        let size = |content: &Option<image::ImageContent>| match content {
+            Some(image::ImageContent::Loaded(loaded)) => (loaded.width, loaded.height),
+            _ => panic!("expected a decoded picture"),
+        };
+        assert_eq!(size(&document.images[0].before), (10, 6));
+        assert_eq!(size(&document.images[0].after), (20, 12));
+        // A deleted file has only a Before; an unusable one explains itself beside the other.
+        std::fs::remove_file(&path).unwrap();
+        worker.diff(3, View::All, files[0].clone());
+        let Event::Diff {
+            document: deleted, ..
+        } = wait_event(&worker, 3, |event| matches!(event, Event::Diff { .. }))
+        else {
+            panic!("Expected a diff");
+        };
+        assert_eq!(size(&deleted.images[0].before), (10, 6));
+        assert!(deleted.images[0].after.is_none());
+        std::fs::write(&path, "not a picture \0").unwrap();
+        worker.diff(4, View::All, files[0].clone());
+        let Event::Diff {
+            document: damaged, ..
+        } = wait_event(&worker, 4, |event| matches!(event, Event::Diff { .. }))
+        else {
+            panic!("Expected a diff");
+        };
+        assert_eq!(size(&damaged.images[0].before), (10, 6));
+        let Some(image::ImageContent::Message(message)) = &damaged.images[0].after else {
+            panic!("expected a message for the damaged side");
+        };
+        assert!(message.contains("damaged"), "{message}");
+        assert!(!damaged.retry_images, "a damaged file is not retried");
+    }
+
+    #[test]
     fn rapid_requests_and_filesystem_events_are_bounded_and_keep_latest_work() {
         let (wake, _) = mpsc::sync_channel(1);
         let shared = Arc::new(Shared {

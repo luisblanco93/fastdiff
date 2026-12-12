@@ -6,6 +6,7 @@ use egui::RichText;
 use fastdiff_core::RowKind;
 
 mod cells;
+pub(crate) mod image;
 mod interaction;
 pub(crate) mod markdown;
 pub(crate) mod markdown_blocks;
