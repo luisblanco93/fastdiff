@@ -19,13 +19,28 @@ impl ReviewTab {
         self.request.pull_request.as_ref().map(|spec| spec.number)
     }
 
-    /// The tab name: "PR #123", with the title once it is known.
+    /// The tab name: "#123", with the title once it is known. The glyph says it is a pull request.
     pub(super) fn pull_request_label(&self) -> Option<String> {
         let title = self
             .pull_request
             .as_ref()
             .and_then(|info| info.title.as_deref());
         Some(label(self.pull_request_number()?, title))
+    }
+
+    /// The tab's hover text: the full title, which the tab may truncate.
+    pub(super) fn pull_request_hover(&self) -> Option<String> {
+        let number = self.pull_request_number()?;
+        Some(
+            match self
+                .pull_request
+                .as_ref()
+                .and_then(|info| info.title.as_deref())
+            {
+                Some(title) => format!("Pull request #{number}: {title}"),
+                None => format!("Pull request #{number}"),
+            },
+        )
     }
 
     /// The status bar text: the pull request's source branch, or its number until that is known.
@@ -97,7 +112,7 @@ pub(super) fn status_entry(ui: &mut Ui, text: &str) {
     });
 }
 
-/// Two rows above the path: the glyph, number, title and state, then what the pull request does.
+/// Two rows above the path: the glyph, number, state and title, then who wants what merged where.
 pub(super) fn show_header(tab: &ReviewTab, ui: &mut Ui) {
     let (Some(number), Some(info)) = (tab.pull_request_number(), tab.pull_request.as_ref()) else {
         if let Some(number) = tab.pull_request_number() {
@@ -107,36 +122,45 @@ pub(super) fn show_header(tab: &ReviewTab, ui: &mut Ui) {
         return;
     };
     header_title_row(ui, number, info.title.as_deref(), info.state.as_deref());
-    let line = sentence(info);
-    ui.add(egui::Label::new(RichText::new(&line).weak()).truncate())
-        .on_hover_text(line);
+    let parts = sentence_parts(info);
+    if !parts.is_empty() {
+        let mut job = egui::text::LayoutJob::default();
+        for part in &parts {
+            let color = if part.branch {
+                ui.visuals().text_color()
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            job.append(
+                &part.text,
+                0.0,
+                egui::TextFormat::simple(egui::TextStyle::Body.resolve(ui.style()), color),
+            );
+        }
+        ui.add(egui::Label::new(job).truncate())
+            .on_hover_text(sentence(info));
+    }
     ui.separator();
 }
 
+/// The glyph, `#n` and the state badge keep their size; the title takes the rest and truncates.
 fn header_title_row(ui: &mut Ui, number: u64, title: Option<&str>, state: Option<&str>) {
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), ROW_HEIGHT),
-        Layout::right_to_left(Align::Center),
-        |ui| {
-            if let Some(state) = state {
-                state_badge(ui, state);
-            }
-            let left = Layout::left_to_right(Align::Center).with_main_align(Align::Min);
-            ui.with_layout(left, |ui| {
-                let (slot, _) =
-                    ui.allocate_exact_size(vec2(GLYPH_SIZE, ROW_HEIGHT), Sense::hover());
-                pull_request_icon(
-                    ui,
-                    Rect::from_center_size(slot.center(), Vec2::splat(GLYPH_SIZE)),
-                    ui.visuals().weak_text_color(),
-                );
-                ui.label(RichText::new(format!("#{number}")).weak());
-                let title = title.unwrap_or("Pull request");
-                ui.add(egui::Label::new(RichText::new(title).strong()).truncate())
-                    .on_hover_text(title);
-            });
-        },
-    );
+    let left = Layout::left_to_right(Align::Center).with_main_align(Align::Min);
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), ROW_HEIGHT), left, |ui| {
+        let (slot, _) = ui.allocate_exact_size(vec2(GLYPH_SIZE, ROW_HEIGHT), Sense::hover());
+        pull_request_icon(
+            ui,
+            Rect::from_center_size(slot.center(), Vec2::splat(GLYPH_SIZE)),
+            ui.visuals().weak_text_color(),
+        );
+        ui.label(RichText::new(format!("#{number}")).weak());
+        if let Some(state) = state {
+            state_badge(ui, state);
+        }
+        let title = title.unwrap_or("Pull request");
+        ui.add(egui::Label::new(RichText::new(title).strong()).truncate())
+            .on_hover_text(title);
+    });
 }
 
 /// The state word in its GitHub color: text and a 1px outline, never a fill.
@@ -187,36 +211,70 @@ pub(super) fn same_pull_request(
     }
 }
 
+/// One piece of the header's second row: a branch name reads in the normal text color, the
+/// connecting words and the author in the weak one.
+pub(super) struct Part {
+    pub(super) text: String,
+    pub(super) branch: bool,
+}
+
 /// What the pull request does, in words: no arrows, which the UI font cannot draw.
-pub(super) fn sentence(info: &PullRequestInfo) -> String {
+pub(super) fn sentence_parts(info: &PullRequestInfo) -> Vec<Part> {
+    let word = |text: &str| Part {
+        text: text.to_owned(),
+        branch: false,
+    };
+    let branch = |text: &str| Part {
+        text: text.to_owned(),
+        branch: true,
+    };
     let Some(base) = &info.base else {
-        return String::new();
+        return Vec::new();
     };
     if info.head.is_none() && info.state.is_none() {
-        return format!("Compared with {base} (default branch)");
+        return vec![
+            word("Compared with "),
+            branch(base),
+            word(" (default branch)"),
+        ];
     }
-    let into = match &info.head {
-        Some(head) => format!("{head} into {base}"),
-        None => format!("into {base}"),
+    let verb = match info.state.as_deref() {
+        Some("merged") => "merged",
+        Some("closed") => "wanted to merge",
+        _ => "wants to merge",
     };
-    let author = info.author.as_deref();
-    match info.state.as_deref() {
-        Some("merged") => match author {
-            Some(author) => format!("{author} merged {into}"),
-            None => format!("Merged {into}"),
-        },
-        Some("closed") => format!("Closed: {into}"),
-        _ => match author {
-            Some(author) => format!("{author} wants to merge {into}"),
-            None => format!("Wants to merge {into}"),
-        },
+    let mut parts = Vec::new();
+    // Without an author the state badge already says the rest, so only the branches remain.
+    if let Some(author) = &info.author {
+        parts.push(word(&format!("{author} {verb} ")));
     }
+    match &info.head {
+        Some(head) => {
+            parts.push(branch(head));
+            parts.push(word(" into "));
+        }
+        None => parts.push(word(if info.author.is_some() {
+            "into "
+        } else {
+            "Into "
+        })),
+    }
+    parts.push(branch(base));
+    parts
+}
+
+/// The sentence as plain text, for the hover.
+pub(super) fn sentence(info: &PullRequestInfo) -> String {
+    sentence_parts(info)
+        .into_iter()
+        .map(|part| part.text)
+        .collect()
 }
 
 fn label(number: u64, title: Option<&str>) -> String {
     match title {
-        Some(title) => format!("PR #{number}: {title}"),
-        None => format!("PR #{number}"),
+        Some(title) => format!("#{number} {title}"),
+        None => format!("#{number}"),
     }
 }
 
@@ -302,10 +360,7 @@ mod tests {
                 info(Some("draft"), Some("octo"), Some("fix")),
                 "octo wants to merge fix into main",
             ),
-            (
-                info(Some("open"), None, Some("fix")),
-                "Wants to merge fix into main",
-            ),
+            (info(Some("open"), None, Some("fix")), "fix into main"),
             (
                 info(Some("open"), Some("octo"), None),
                 "octo wants to merge into main",
@@ -314,14 +369,12 @@ mod tests {
                 info(Some("merged"), Some("octo"), Some("fix")),
                 "octo merged fix into main",
             ),
-            (
-                info(Some("merged"), None, Some("fix")),
-                "Merged fix into main",
-            ),
+            (info(Some("merged"), None, Some("fix")), "fix into main"),
             (
                 info(Some("closed"), Some("octo"), Some("fix")),
-                "Closed: fix into main",
+                "octo wanted to merge fix into main",
             ),
+            (info(Some("closed"), None, Some("fix")), "fix into main"),
             (
                 info(None, None, None),
                 "Compared with main (default branch)",

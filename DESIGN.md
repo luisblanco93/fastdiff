@@ -229,7 +229,7 @@ Compact and utilitarian: small, unadorned, every state legible.
 
 ### Tabs
 - **Shape:** top corners 4px, flat bottom, 24px label height with 8×4px padding.
-- **Identity:** an 11px drawn icon before the name: folder for a repository, document for a file, pull request glyph (two branch dots joined on the left, a third on the right with a bent line and arrowhead) for a pull request, named `PR #123` with the title when known. Tabs never show the branch (names can be very long); the branch stays in the status bar.
+- **Identity:** an 11px drawn icon before the name: folder for a repository, document for a file, pull request glyph (two branch dots joined on the left, a third on the right with a bent line and arrowhead) for a pull request, named `#123` with the title when known (the glyph already says it is a pull request); its hover text is `Pull request #123: title`. Tabs never show the branch (names can be very long); the branch stays in the status bar.
 - **Default:** transparent, Chrome Text label, truncated between 48px and 180px. Tabs with the same name add as many parent folders as it takes to tell them apart, in small weak text capped at 140px.
 - **Active:** Chrome Control fill, Chrome Strong label, Chrome Focus icon, 2px Chrome Focus underline.
 - **Close:** a drawn ✕ inside a 24px target, always present; weak on inactive tabs until hovered, then brightens. Focus draws a 2px-radius ring.
@@ -240,7 +240,7 @@ Compact and utilitarian: small, unadorned, every state legible.
 - **Shape:** 2px radius. Plain buttons (Copy, search arrows) have a Chrome Control fill; the Full file / Git Diff, Git view and layout choices are frameless until selected.
 - **Selected (Full file / Git Diff / All / Unstaged / Staged / Unpushed / Side by side / Unified):** Chrome Selection fill with Chrome Focus label.
 - **Disabled:** dimmed; Git filters are disabled in Full file mode.
-- **Pull request button:** in a pull request tab, one selected-style button ("PR #123" with the pull request glyph) stands where the Git view buttons are. It has no action, a focus ring, and the hover text "Pull request #123".
+- **Pull request button:** in a pull request tab, one selected-style button ("PR #123" with the pull request glyph) stands where the Git view buttons are, and the Full file / Git Diff group is left out because a pull request has one view. The toolbar reads search, then this button. It has no action, a focus ring, and the hover text "Pull request #123".
 - **Search arrows:** Previous / Next match, 20px, drawn as up/down chevrons (egui's default fonts have no arrow glyphs) and flush against the search field with a 1px gap.
 - **Small buttons:** UI − / UI +, Help use egui's small style (about 15px high).
 
@@ -260,7 +260,7 @@ Compact and utilitarian: small, unadorned, every state legible.
 - **Focus:** Chrome Focus ring.
 
 ### Pull request header
-- **Rows:** two 24px rows above the path row, flat, closed by a hairline. First: glyph, `#123` (weak), title (strong, truncated, full text on hover), and the state badge at the right. Second: a weak sentence such as `octo wants to merge fix into main`; the UI font has no arrow glyphs, so it uses words.
+- **Rows:** two 24px rows above the path row, flat, closed by a hairline. First: glyph, `#123` (weak), the state badge, then the title (strong, truncated, full text on hover), so the state sits right after the number and the title takes the rest. Second, one truncating line: `octo wants to merge fix into main` (merged: `octo merged fix into main`; closed: `octo wanted to merge fix into main`; without an author, `fix into main`). The author and connecting words are weak, the branch names use the normal text color; the UI font has no arrow glyphs, so it uses words.
 - **State badge:** text and a 1px outline with a 2px radius in the state color, never a fill. Open green, merged purple, closed red, draft gray (dark: #3FB950, #A371F7, #F85149, #9198A1; light: #1A7F37, #8250DF, #D1242F, #59636E). A contrast test enforces 4.5:1 over the panel in every theme.
 
 ### Status bar

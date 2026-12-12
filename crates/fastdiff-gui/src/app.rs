@@ -1185,6 +1185,10 @@ impl Fastdiff {
     }
 
     fn mode_controls(tab: &mut ReviewTab, ui: &mut egui::Ui) {
+        // A pull request has one view, so there is no Full file / Git Diff choice to offer.
+        if tab.is_pull_request() {
+            return;
+        }
         if !(tab.has_repository
             || tab.selected.is_some()
             || tab.request.target == OpenTarget::Document)
@@ -1195,7 +1199,6 @@ impl Fastdiff {
         if ui
             .add_enabled(
                 tab.full_available
-                    && !tab.is_pull_request()
                     && (tab.selected.is_some() || tab.request.target == OpenTarget::Document),
                 egui::Button::selectable(tab.document_mode, "Full file"),
             )

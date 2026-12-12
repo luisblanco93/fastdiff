@@ -171,6 +171,11 @@ impl Fastdiff {
             .iter()
             .map(ReviewTab::pull_request_label)
             .collect();
+        let hovers: Vec<Option<String>> = self
+            .tabs
+            .iter()
+            .map(ReviewTab::pull_request_hover)
+            .collect();
         let keys: Vec<String> = titles
             .iter()
             .zip(&labels)
@@ -236,9 +241,10 @@ impl Fastdiff {
                         };
                         for (index, tab) in self.tabs.iter().enumerate() {
                             let title = titles[index];
+                            let hover = hovers[index].as_deref().unwrap_or(title);
                             let selected = index == self.selected_tab;
                             let view = TabView {
-                                title,
+                                title: hover,
                                 name: labels[index].as_deref().unwrap_or(tab_name(title)),
                                 folder: suffixes[index].as_deref(),
                                 selected,

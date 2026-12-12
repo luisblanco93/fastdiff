@@ -110,6 +110,16 @@ fn the_selected_last_tab_is_scrolled_into_the_visible_strip() {
         last.left(),
         last.right()
     );
+    // The + stays visible between the strip and the controls, with the controls' usual gap.
+    let plus = harness.get_by_label("Open a pull request").rect();
+    assert!(
+        plus.left() >= last.right(),
+        "+ at {plus:?}, last tab {last:?}"
+    );
+    assert!(
+        (strip_end - plus.right() - 8.0).abs() <= 0.5,
+        "+ at {plus:?}, controls at {strip_end}"
+    );
 }
 
 /// The scroll bar track and the selected tab's underline, as painted last frame.
