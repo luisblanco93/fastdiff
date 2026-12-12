@@ -111,7 +111,13 @@ fn every_theme_meets_the_contrast_thresholds() {
             ("closed", states.closed),
             ("draft", states.draft),
         ] {
-            check(theme, &format!("{name} state on panel"), color, panel, 4.5);
+            check(
+                theme,
+                &format!("white on {name} state fill"),
+                PullRequestStateColors::ON_FILL,
+                color,
+                4.5,
+            );
         }
         check(theme, "accent on panel", theme.accent(), panel, 3.0);
         check(

@@ -2,14 +2,19 @@
 //! the changes, and the status bar entry.
 use super::ReviewTab;
 use crate::render::markdown::is_markdown_path;
-use crate::sidebar::pull_request_icon;
-use egui::{Align, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2, vec2};
+use crate::sidebar::{PullRequestGlyph, pull_request_icon, pull_request_state_icon};
+use crate::theme::PullRequestStateColors;
+use egui::{Align, Layout, Rect, RichText, Sense, Ui, Vec2, vec2};
 use fastdiff_core::{FileChange, GitPath, PullRequestInfo, PullRequestSpec};
 
 /// The glyph's size in the tab strip, toolbar button, header and status bar.
 const GLYPH_SIZE: f32 = 11.0;
 const ROW_HEIGHT: f32 = 24.0;
 const BUTTON_PADDING: f32 = 6.0;
+/// The state pill: 20px tall and fully rounded, its glyph and word 4px apart.
+const PILL_HEIGHT: f32 = 20.0;
+const PILL_PADDING: f32 = 8.0;
+const PILL_GAP: f32 = 4.0;
 
 impl ReviewTab {
     pub(super) fn is_pull_request(&self) -> bool {
@@ -256,23 +261,43 @@ fn header_title_row(ui: &mut Ui, number: u64, title: Option<&str>, state: Option
     });
 }
 
-/// The state word in its GitHub color: text and a 1px outline, never a fill.
+/// The state as a GitHub-style pill: a fully rounded fill in the state's color, the state's
+/// glyph and its word, both white.
 fn state_badge(ui: &mut Ui, state: &str) {
     let colors = crate::theme::active(ui.ctx())
         .app_theme()
         .pull_request_state();
-    let color = colors.for_state(state);
+    let fill = colors.for_state(state);
+    let on_fill = PullRequestStateColors::ON_FILL;
     let mut word = state.to_owned();
     if let Some(first) = word.get_mut(..1) {
         first.make_ascii_uppercase();
     }
-    egui::Frame::new()
-        .stroke(Stroke::new(1.0, color))
-        .corner_radius(2.0)
-        .inner_margin(egui::Margin::symmetric(6, 1))
-        .show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(word).small().color(color)).selectable(false));
-        });
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(word.clone(), font, on_fill);
+    let size = vec2(
+        PILL_PADDING * 2.0 + GLYPH_SIZE + PILL_GAP + galley.size().x,
+        PILL_HEIGHT,
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, PILL_HEIGHT / 2.0, fill);
+    let glyph = Rect::from_center_size(
+        egui::pos2(
+            rect.left() + PILL_PADDING + GLYPH_SIZE / 2.0,
+            rect.center().y,
+        ),
+        Vec2::splat(GLYPH_SIZE),
+    );
+    pull_request_state_icon(ui, glyph, on_fill, PullRequestGlyph::for_state(state));
+    ui.painter().galley(
+        egui::pos2(
+            glyph.right() + PILL_GAP,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        on_fill,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, word.clone()));
 }
 
 /// Whether a tab that opened `existing` is already showing the pull request `incoming` asks
@@ -477,6 +502,43 @@ mod tests {
             let line = sentence(&info);
             assert_eq!(line, expected);
             assert!(!line.contains(['\u{2190}', '\u{2192}']));
+        }
+
+        // The state pill: one glyph and one GitHub fill per state, by appearance.
+        let hex = |color: egui::Color32| (color.r(), color.g(), color.b());
+        let dark = crate::theme::ThemeId::Fastdiff.theme().pull_request_state();
+        let light = crate::theme::ThemeId::GithubLight
+            .theme()
+            .pull_request_state();
+        for (state, glyph, dark_fill, light_fill) in [
+            (
+                "open",
+                PullRequestGlyph::Open,
+                (0x23, 0x86, 0x36),
+                (0x1F, 0x88, 0x3D),
+            ),
+            (
+                "merged",
+                PullRequestGlyph::Merged,
+                (0x89, 0x57, 0xE5),
+                (0x82, 0x50, 0xDF),
+            ),
+            (
+                "closed",
+                PullRequestGlyph::Closed,
+                (0xDA, 0x36, 0x33),
+                (0xCF, 0x22, 0x2E),
+            ),
+            (
+                "draft",
+                PullRequestGlyph::Draft,
+                (0x6E, 0x76, 0x81),
+                (0x59, 0x63, 0x6E),
+            ),
+        ] {
+            assert_eq!(PullRequestGlyph::for_state(state), glyph);
+            assert_eq!(hex(dark.for_state(state)), dark_fill, "{state}");
+            assert_eq!(hex(light.for_state(state)), light_fill, "{state}");
         }
 
         // The popover accepts a link, "57" or "#57"; anything else is an inline error.

@@ -169,9 +169,9 @@ A neutral gray chrome frame around a cool-slate code surface, with desaturated m
 - **Lime** (#58EA51): Reflog branch names, only with `--theme`.
 
 ### Named Rules
-**The Diff-Only Hue Rule.** Saturated hue belongs to diff rows, badges, and syntax. Chrome stays neutral gray so change is the loudest thing on screen.
+**The Diff-Only Hue Rule.** Saturated hue belongs to diff rows, badges, and syntax (and the pull request state pill). Chrome stays neutral gray so change is the loudest thing on screen.
 
-**The Pull Request State Exception.** The pull request state badge uses GitHub's state colors (green, purple, red, gray). This is a deliberate, user-chosen exception to the Diff-Only Hue Rule: the hue appears only as text and a 1px outline, never as a fill, and never anywhere else in the chrome.
+**The Pull Request State Exception.** The pull request state is a filled pill in GitHub's state colors (green open, purple merged, red closed, gray draft), with a white glyph and a white word. This is a deliberate, user-chosen exception to the Diff-Only Hue Rule: the pill is the only filled color in the window chrome, and the hue appears nowhere else in it. White on each fill meets 4.5:1 in every theme.
 
 **The One Selection Blue Rule.** In the Default theme, source selection and search matches share Tide Blue. A second highlight color never competes with it. Other themes keep selection and search match as two slots, because one shared color would turn selections orange or yellow.
 
@@ -179,7 +179,7 @@ A neutral gray chrome frame around a cool-slate code surface, with desaturated m
 
 Every theme fills the same slots: window chrome (panel, window, border, text, input, controls, selection, accent), code (surface, text, gutter, addition, deletion, search match, selection, six syntax colors), and status (modified, untracked, conflict, error, warning, reflog). The Default theme keeps its original values; Dark Modern, One Dark Pro, Dracula, Catppuccin Mocha, and GitHub Light take the official colors, with diff backgrounds blended from the official translucent fills over each theme's editor background.
 
-**The Readability Over Fidelity Rule.** A contrast test enforces 4.5:1 for text and syntax over context, addition, and deletion rows (3:1 for the gutter and for syntax over matches and selections) and 4.5:1 for messages and badges over the panel. A failing color moves lighter in a dark theme and darker in a light one, keeping its hue, and its source comment names the official value.
+**The Readability Over Fidelity Rule.** A contrast test enforces 4.5:1 for text and syntax over context, addition, and deletion rows (3:1 for the gutter and for syntax over matches and selections) and 4.5:1 for messages and badges over the panel, and for the white label of the pull request state pill over its fill. A failing color moves lighter in a dark theme and darker in a light one, keeping its hue, and its source comment names the official value.
 
 ## Typography
 
@@ -260,8 +260,8 @@ Compact and utilitarian: small, unadorned, every state legible.
 - **Focus:** Chrome Focus ring.
 
 ### Pull request header
-- **Rows:** two 24px rows above the path row, flat, closed by a hairline. First: glyph, `#123` (weak), the state badge, then the title (strong, truncated, full text on hover), so the state sits right after the number and the title takes the rest. Second, one truncating line: `octo wants to merge fix into main` (merged: `octo merged fix into main`; closed: `octo wanted to merge fix into main`; without an author, `fix into main`). The author and connecting words are weak, the branch names use the normal text color; the UI font has no arrow glyphs, so it uses words.
-- **State badge:** text and a 1px outline with a 2px radius in the state color, never a fill. Open green, merged purple, closed red, draft gray (dark: #3FB950, #A371F7, #F85149, #9198A1; light: #1A7F37, #8250DF, #D1242F, #59636E). A contrast test enforces 4.5:1 over the panel in every theme.
+- **Rows:** two 24px rows above the path row, flat, closed by a hairline. First: glyph, `#123` (weak), the state pill, then the title (strong, truncated, full text on hover), so the state sits right after the number and the title takes the rest. Second, one truncating line: `octo wants to merge fix into main` (merged: `octo merged fix into main`; closed: `octo wanted to merge fix into main`; without an author, `fix into main`). The author and connecting words are weak, the branch names use the normal text color; the UI font has no arrow glyphs, so it uses words.
+- **State pill:** 20px tall, fully rounded (radius 10px), filled with the state color, 8px side padding, an 11px white glyph and the state word in white 4px apart. Open green, merged purple, closed red, draft gray (dark fills: #238636, #8957E5, #DA3633, #6E7681; light fills: #1F883D, #8250DF, #CF222E, #59636E). Glyphs are drawn like the pull request icon: open is the plain icon, merged joins the right dot to the left line with a curve, closed ends the right line in a cross, draft dashes the right line. A contrast test enforces white on each fill at 4.5:1 in every theme.
 
 ### Status bar
 - **Style:** small text; branch glyph and name (max 360px or half the window), or the pull request glyph and source branch in a pull request tab, spinner while loading, changed-file count and root, key hints only at 900px or wider.

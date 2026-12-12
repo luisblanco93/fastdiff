@@ -130,6 +130,7 @@ pub struct StatusColors {
     pub reflog_branch: Color32,
 }
 
+/// The fills of the pull request state pill. The label and glyph on them are always white.
 #[derive(Clone, Copy, Debug)]
 pub struct PullRequestStateColors {
     pub open: Color32,
@@ -139,7 +140,10 @@ pub struct PullRequestStateColors {
 }
 
 impl PullRequestStateColors {
-    /// The color for a state word from `PullRequestInfo`; an unknown state is drawn as draft gray.
+    /// Text and glyph on a state fill.
+    pub const ON_FILL: Color32 = Color32::WHITE;
+
+    /// The fill for a state word from `PullRequestInfo`; an unknown state is drawn as draft gray.
     pub fn for_state(&self, state: &str) -> Color32 {
         match state {
             "open" => self.open,
@@ -188,20 +192,20 @@ impl Theme {
         visuals
     }
 
-    /// Pull request state colors: GitHub's own, one set per appearance. They only draw text
-    /// and a 1px outline, never a fill.
+    /// Pull request state fills: GitHub's own, one set per appearance. The pill they fill is the
+    /// only filled color in the window chrome.
     pub fn pull_request_state(&self) -> PullRequestStateColors {
         match self.appearance {
             Appearance::Dark => PullRequestStateColors {
-                open: Color32::from_rgb(0x3F, 0xB9, 0x50),
-                merged: Color32::from_rgb(0xA3, 0x71, 0xF7),
-                closed: Color32::from_rgb(0xF8, 0x51, 0x49),
-                draft: Color32::from_rgb(0x91, 0x98, 0xA1),
+                open: Color32::from_rgb(0x23, 0x86, 0x36),
+                merged: Color32::from_rgb(0x89, 0x57, 0xE5),
+                closed: Color32::from_rgb(0xDA, 0x36, 0x33),
+                draft: Color32::from_rgb(0x6E, 0x76, 0x81),
             },
             Appearance::Light => PullRequestStateColors {
-                open: Color32::from_rgb(0x1A, 0x7F, 0x37),
+                open: Color32::from_rgb(0x1F, 0x88, 0x3D),
                 merged: Color32::from_rgb(0x82, 0x50, 0xDF),
-                closed: Color32::from_rgb(0xD1, 0x24, 0x2F),
+                closed: Color32::from_rgb(0xCF, 0x22, 0x2E),
                 draft: Color32::from_rgb(0x59, 0x63, 0x6E),
             },
         }

@@ -221,9 +221,41 @@ pub(crate) fn document_icon(ui: &Ui, rect: Rect, color: Color32) {
     }
 }
 
+/// Which pull request glyph to draw: the plain one, or the variant that tells the state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PullRequestGlyph {
+    Open,
+    Merged,
+    Closed,
+    Draft,
+}
+
+impl PullRequestGlyph {
+    /// The glyph for a state word from `PullRequestInfo`; an unknown state reads as a draft.
+    pub(crate) fn for_state(state: &str) -> Self {
+        match state {
+            "open" => Self::Open,
+            "merged" => Self::Merged,
+            "closed" => Self::Closed,
+            _ => Self::Draft,
+        }
+    }
+}
+
 /// A pull request: two branch dots joined on the left, a third on the right whose line bends
 /// toward them with an arrowhead. Drawn like the other tab icons, 11px square.
 pub(crate) fn pull_request_icon(ui: &Ui, rect: Rect, color: Color32) {
+    pull_request_state_icon(ui, rect, color, PullRequestGlyph::Open);
+}
+
+/// The pull request glyph of one state. Merged joins the right dot to the left line with a
+/// curve, closed ends the right line in a cross, and draft dashes the right line.
+pub(crate) fn pull_request_state_icon(
+    ui: &Ui,
+    rect: Rect,
+    color: Color32,
+    glyph: PullRequestGlyph,
+) {
     const RADIUS: f32 = 1.6;
     let stroke = Stroke::new(1.1, color);
     let painter = ui.painter();
@@ -239,20 +271,56 @@ pub(crate) fn pull_request_icon(ui: &Ui, rect: Rect, color: Color32) {
         stroke,
     );
     let bend = top;
-    painter.add(egui::Shape::line(
-        vec![
-            pos2(right, bottom - RADIUS),
-            pos2(right, bend),
-            pos2(right - 3.0, bend),
-        ],
-        stroke,
-    ));
-    painter.add(egui::Shape::line(
-        vec![
-            pos2(right - 1.6, bend - 1.6),
-            pos2(right - 3.2, bend),
-            pos2(right - 1.6, bend + 1.6),
-        ],
-        stroke,
-    ));
+    match glyph {
+        PullRequestGlyph::Merged => {
+            let middle = rect.center().y;
+            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                [
+                    pos2(right, bottom - RADIUS),
+                    pos2(right, middle),
+                    pos2(left + 2.6, middle),
+                    pos2(left, middle),
+                ],
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ));
+        }
+        PullRequestGlyph::Closed => {
+            let cross = pos2(right, top + 0.2);
+            painter.line_segment(
+                [pos2(right, bottom - RADIUS), pos2(right, cross.y + 1.6)],
+                stroke,
+            );
+            for sign in [-1.0, 1.0] {
+                painter.line_segment(
+                    [
+                        cross + vec2(-1.4, -1.4 * sign),
+                        cross + vec2(1.4, 1.4 * sign),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        PullRequestGlyph::Open | PullRequestGlyph::Draft => {
+            let line = vec![
+                pos2(right, bottom - RADIUS),
+                pos2(right, bend),
+                pos2(right - 3.0, bend),
+            ];
+            if glyph == PullRequestGlyph::Draft {
+                painter.extend(egui::Shape::dashed_line(&line, stroke, 1.3, 1.3));
+            } else {
+                painter.add(egui::Shape::line(line, stroke));
+            }
+            painter.add(egui::Shape::line(
+                vec![
+                    pos2(right - 1.6, bend - 1.6),
+                    pos2(right - 3.2, bend),
+                    pos2(right - 1.6, bend + 1.6),
+                ],
+                stroke,
+            ));
+        }
+    }
 }
