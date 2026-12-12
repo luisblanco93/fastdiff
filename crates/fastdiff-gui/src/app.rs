@@ -786,6 +786,16 @@ impl Fastdiff {
 
     fn matching_tab(&self, request: &OpenRequest, native_windows: bool) -> Option<usize> {
         self.tabs.iter().position(|tab| {
+            if !same_wsl(&tab.request, request) {
+                return false;
+            }
+            // Links to one pull request share a tab, wherever they were opened from.
+            if pull_request::same_linked_pull_request(
+                tab.request.pull_request.as_ref(),
+                request.pull_request.as_ref(),
+            ) {
+                return true;
+            }
             repository_identity::same_repository(&tab.request, request, native_windows)
                 && pull_request::same_pull_request(
                     tab.request.pull_request.as_ref(),
@@ -793,7 +803,6 @@ impl Fastdiff {
                     request.pull_request.as_ref(),
                 )
                 && tab.request.target == request.target
-                && same_wsl(&tab.request, request)
         })
     }
 

@@ -309,6 +309,27 @@ fn state_badge(ui: &mut Ui, state: &str) {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, word.clone()));
 }
 
+/// Whether two requests are links to the same pull request, whatever folder each came from. A
+/// repository name has no case on GitHub.
+pub(super) fn same_linked_pull_request(
+    existing: Option<&PullRequestSpec>,
+    incoming: Option<&PullRequestSpec>,
+) -> bool {
+    match (existing, incoming) {
+        (
+            Some(PullRequestSpec {
+                repository: Some(existing),
+                number: existing_number,
+            }),
+            Some(PullRequestSpec {
+                repository: Some(incoming),
+                number: incoming_number,
+            }),
+        ) => existing_number == incoming_number && existing.eq_ignore_ascii_case(incoming),
+        _ => false,
+    }
+}
+
 /// Whether a tab that opened `existing` is already showing the pull request `incoming` asks
 /// for. `--pr 5` and the link for the origin repository name the same pull request, which the
 /// tab only knows once its first status has arrived.

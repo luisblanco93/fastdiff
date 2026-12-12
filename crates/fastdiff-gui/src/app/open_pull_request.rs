@@ -8,6 +8,8 @@ const FIELD_ID: &str = "open-pull-request-field";
 const POPOVER_WIDTH: f32 = 300.0;
 const INVALID_INPUT: &str =
     "Not a pull request. Paste https://github.com/<owner>/<repo>/pull/<number> or a number.";
+const NUMBER_NEEDS_REPOSITORY: &str =
+    "This tab has no repository. Paste the pull request link instead.";
 
 /// The + button's popover and the request waiting to be opened once the frame's panels are done.
 #[derive(Default)]
@@ -57,7 +59,8 @@ impl Entry {
 }
 
 /// A link or a pull request number as typed in the popover: `https://github.com/o/r/pull/5`,
-/// `57`, or `#57`. A number means the pull request of remote `origin`.
+/// `57`, or `#57`. A number means the pull request of remote `origin`, or of the tab's own
+/// repository when the tab was opened by a link (see [`request_for`]).
 pub(super) fn parse_input(text: &str) -> Result<PullRequestSpec, String> {
     let text = text.trim();
     let digits = text.strip_prefix('#').unwrap_or(text);
@@ -82,13 +85,27 @@ fn pasted_link(text: &str) -> Option<PullRequestSpec> {
         .flatten()
 }
 
-/// The request that opens `spec` in the repository the tab shows, or `None` when the tab has no
-/// repository. It keeps the tab's WSL target; theme options are left to the window. A repository
-/// tab keeps the path it was opened with, so reopening finds the same tab; a document tab uses
-/// the root of the repository its file belongs to.
-fn request_for(tab: &ReviewTab, spec: PullRequestSpec) -> Option<OpenRequest> {
-    if !tab.has_repository {
-        return None;
+/// The repository a bare number means in `tab`: the one a link opened the tab with, which may
+/// have no clone at all. Otherwise a number keeps meaning remote `origin`.
+fn number_repository(tab: &ReviewTab) -> Option<&str> {
+    tab.request
+        .pull_request
+        .as_ref()
+        .and_then(|spec| spec.repository.as_deref())
+}
+
+/// The request that opens `spec` from the tab's folder. A link works anywhere, also outside a
+/// Git repository (a repository without a matching remote gets a private copy); a bare number
+/// needs the tab's repository, so it gives `None` in a tab without one. The request keeps the
+/// tab's WSL target; theme options are left to the window. A repository tab keeps the path it
+/// was opened with, so reopening finds the same tab; a document tab uses the root of the
+/// repository its file belongs to, or its folder outside Git.
+fn request_for(tab: &ReviewTab, mut spec: PullRequestSpec) -> Option<OpenRequest> {
+    if spec.repository.is_none() {
+        spec.repository = number_repository(tab).map(str::to_owned);
+        if spec.repository.is_none() && !tab.has_repository {
+            return None;
+        }
     }
     let mut request = tab.request.clone();
     if request.target == OpenTarget::Document {
@@ -109,11 +126,11 @@ impl Fastdiff {
         let Some(popover) = &mut self.open_pull_request.popover else {
             return;
         };
-        let repository = self
-            .tabs
-            .get(self.selected_tab)
-            .filter(|tab| tab.has_repository)
-            .map(|tab| tab_name(&tab.root).to_owned());
+        let repository = self.tabs.get(self.selected_tab).and_then(|tab| {
+            number_repository(tab)
+                .map(str::to_owned)
+                .or_else(|| tab.has_repository.then(|| tab_name(&tab.root).to_owned()))
+        });
         let mut submitted = false;
         let area = egui::Area::new(egui::Id::new("open-pull-request"))
             .order(egui::Order::Foreground)
@@ -156,6 +173,9 @@ impl Fastdiff {
                 if request.is_some() {
                     self.open_pull_request.pending = request;
                     self.open_pull_request.popover = None;
+                } else {
+                    popover.error = Some(NUMBER_NEEDS_REPOSITORY.into());
+                    popover.focus = true;
                 }
             }
         }
@@ -178,8 +198,7 @@ impl Fastdiff {
 fn popover_contents(ui: &mut egui::Ui, popover: &mut Popover, repository: Option<&str>) -> bool {
     ui.set_width(POPOVER_WIDTH);
     ui.label(RichText::new("Open a pull request").strong());
-    let field = ui.add_enabled(
-        repository.is_some(),
+    let field = ui.add(
         egui::TextEdit::singleline(&mut popover.text)
             .id(egui::Id::new(FIELD_ID))
             .hint_text("Paste a pull request link or number")
@@ -196,16 +215,16 @@ fn popover_contents(ui: &mut egui::Ui, popover: &mut Popover, repository: Option
         ui.colored_label(ui.visuals().error_fg_color, error);
     }
     let hint = match repository {
-        Some(name) => format!("Fetches into {name} \u{b7} Enter"),
-        None => "Open a repository first".into(),
+        Some(name) => format!("A number means a pull request of {name} \u{b7} Enter"),
+        None => "Enter to open".into(),
     };
     ui.label(RichText::new(hint).small().weak());
     submitted
 }
 
 /// Takes the first pasted pull request link out of `events` and returns the request that opens
-/// it. Nothing is taken while a text field has focus (the text belongs to it), while Shift is
-/// held (Ctrl+Shift+V is the Markdown toggle), or when the tab has no repository to fetch into.
+/// it. Nothing is taken while a text field has focus (the text belongs to it) or while Shift is
+/// held (Ctrl+Shift+V is the Markdown toggle).
 fn take_pasted_request(
     focused: Option<egui::Id>,
     shift: bool,
@@ -273,8 +292,27 @@ mod tests {
         let request = request_for(&tab, spec()).unwrap();
         assert_eq!(request.repository, "/repo");
         assert_eq!(request.target, OpenTarget::Repository);
+        // Outside Git a link still opens, from the tab's folder; a bare number cannot.
         tab.has_repository = false;
         assert!(request_for(&tab, spec()).is_none());
+        let link = PullRequestSpec {
+            repository: Some("octo/repo".into()),
+            number: 6,
+        };
+        let request = request_for(&tab, link.clone()).unwrap();
+        assert_eq!(request.repository, "/repo");
+        assert_eq!(request.pull_request, Some(link));
+        // In a tab opened by a link, a bare number means that tab's repository.
+        tab.request.pull_request = Some(PullRequestSpec {
+            repository: Some("octo/repo".into()),
+            number: 5,
+        });
+        let request = request_for(&tab, spec()).unwrap();
+        assert_eq!(
+            request.pull_request.unwrap().repository.as_deref(),
+            Some("octo/repo")
+        );
+        tab.request.pull_request = None;
 
         // A pasted link opens only outside text fields, without Shift, in a repository tab.
         tab.has_repository = true;
@@ -298,6 +336,6 @@ mod tests {
         assert_eq!(take(None, true, Some(&tab)), (false, 2));
         assert_eq!(take(None, false, None), (false, 2));
         tab.has_repository = false;
-        assert_eq!(take(None, false, Some(&tab)), (false, 2));
+        assert_eq!(take(None, false, Some(&tab)), (true, 1));
     }
 }

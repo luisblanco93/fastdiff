@@ -165,4 +165,44 @@ mod tests {
         helper.wsl.as_mut().unwrap().helper = "/home/dev/new-helper".into();
         assert_eq!(viewer.matching_tab(&helper, true), None);
     }
+
+    #[test]
+    fn links_to_one_pull_request_share_a_tab_from_any_folder_within_one_wsl_target() {
+        let link = |repository: &str, number| fastdiff_core::PullRequestSpec {
+            repository: Some(repository.into()),
+            number,
+        };
+        let wsl = WslTarget {
+            distribution: "Ubuntu".into(),
+            user: "dev".into(),
+            helper: "/home/dev/fastdiff".into(),
+        };
+        let mut tab = crate::app::tests::fixture();
+        tab.request.repository = "/home/dev/elsewhere".into();
+        tab.request.wsl = Some(wsl.clone());
+        tab.request.pull_request = Some(link("Octo/Repo", 5));
+        let viewer = Fastdiff {
+            tabs: vec![tab],
+            selected_tab: 0,
+            preferences: Preferences::default(),
+            server: None,
+            benchmark: Benchmark::new(false),
+            help_open: false,
+            fallback_fonts: Default::default(),
+            appearance: Default::default(),
+            open_pull_request: Default::default(),
+            retired_workers: Vec::new(),
+        };
+        let mut incoming = request("/home/dev/clone");
+        incoming.wsl = Some(wsl);
+        incoming.pull_request = Some(link("octo/repo", 5));
+        assert_eq!(viewer.matching_tab(&incoming, true), Some(0));
+        incoming.pull_request = Some(link("octo/repo", 6));
+        assert_eq!(viewer.matching_tab(&incoming, true), None);
+        incoming.pull_request = Some(link("octo/other", 5));
+        assert_eq!(viewer.matching_tab(&incoming, true), None);
+        incoming.pull_request = Some(link("octo/repo", 5));
+        incoming.wsl.as_mut().unwrap().user = "other".into();
+        assert_eq!(viewer.matching_tab(&incoming, true), None);
+    }
 }

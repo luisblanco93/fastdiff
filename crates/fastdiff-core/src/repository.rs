@@ -18,6 +18,7 @@ use std::{
 
 mod image;
 mod pull_request;
+mod pull_request_copy;
 mod reflog;
 mod reflog_snapshot;
 mod unpushed;
@@ -29,6 +30,8 @@ pub struct Repository {
     reflog_layout: Arc<Mutex<Option<reflog_snapshot::ReflogLayout>>>,
     // Refreshed by every status; a config change is picked up at the next refresh.
     filter_cache: Arc<Mutex<Option<Vec<OsString>>>>,
+    /// Set when this is a private copy of a GitHub repository made for a pull request.
+    copy: Option<Arc<pull_request_copy::CopyInfo>>,
 }
 
 #[derive(Default)]
@@ -96,11 +99,21 @@ impl Repository {
         let bytes = checked(run(command, 64 * 1024, cancel)?)?;
         let bytes = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
         let root = GitPath(bytes.to_vec()).to_path_buf()?.canonicalize()?;
-        Ok(Self {
+        Ok(Self::from_root(root, None))
+    }
+
+    fn from_root(root: PathBuf, copy: Option<Arc<pull_request_copy::CopyInfo>>) -> Self {
+        Self {
             root,
             reflog_layout: Arc::default(),
             filter_cache: Arc::default(),
-        })
+            copy,
+        }
+    }
+
+    /// Whether this is a private copy of a GitHub repository, not a clone of the user's.
+    pub fn is_pull_request_copy(&self) -> bool {
+        self.copy.is_some()
     }
 
     pub fn root(&self) -> &Path {

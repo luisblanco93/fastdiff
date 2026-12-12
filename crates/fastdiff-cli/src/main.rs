@@ -22,7 +22,11 @@ fn execute() -> fastdiff_cli::Result<()> {
             );
             Ok(())
         }
-        Command::Helper { repository, target } => run_stdio_helper_target(&repository, target),
+        Command::Helper {
+            repository,
+            target,
+            pull_request,
+        } => run_stdio_helper_target(&repository, target, pull_request),
         Command::Open { request, native } => launch(request, native),
     }
 }

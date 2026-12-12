@@ -15,7 +15,13 @@ const STARTUP_OUTPUT_LIMIT: u64 = 4096;
 pub fn launch(mut request: OpenRequest, native: bool) -> Result<()> {
     let repository = measure_launch_phase("repository_validation", || {
         let repository = std::fs::canonicalize(&request.repository)?;
-        if request.target == OpenTarget::Repository {
+        // A link names its repository, so the folder only has to exist: without a matching clone
+        // the pull request opens in a private copy.
+        let link = request
+            .pull_request
+            .as_ref()
+            .is_some_and(|spec| spec.repository.is_some());
+        if request.target == OpenTarget::Repository && !link {
             fastdiff_core::Repository::discover(&repository).map_err(|error| {
                 Error::Backend(format!(
                     "Cannot open Git repository at '{}': {error}",
