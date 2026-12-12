@@ -12,6 +12,7 @@ fn viewer() -> Fastdiff {
         help_open: false,
         fallback_fonts: Default::default(),
         appearance: Default::default(),
+        open_pull_request: Default::default(),
         retired_workers: Vec::new(),
     }
 }
@@ -697,10 +698,11 @@ fn keyboard_order_reaches_the_tabs_before_the_global_controls() {
             .get_by_role_and_label(Role::Tab, "repo")
             .is_focused()
     );
-    for _ in 0..2 {
+    for _ in 0..3 {
         harness.key_press(egui::Key::Tab);
         harness.run();
     }
-    // Tab name, its close control, then the controls in the order they are drawn.
+    // Tab name, its close control, the + after the tabs, then the controls in the order they
+    // are drawn.
     assert!(harness.get_by_label("UI −").is_focused());
 }

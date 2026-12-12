@@ -72,6 +72,7 @@ fn lit1_refresh_measurement() {
             fallback_fonts: Default::default(),
             appearance: Default::default(),
             retired_workers: Vec::new(),
+            open_pull_request: Default::default(),
         };
         let mut harness = Harness::builder()
             .with_size(egui::vec2(1100.0, 720.0))
@@ -141,6 +142,7 @@ fn lit1_refresh_measurement() {
         fallback_fonts: Default::default(),
         appearance: Default::default(),
         retired_workers: Vec::new(),
+        open_pull_request: Default::default(),
     };
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1100.0, 720.0))

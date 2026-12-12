@@ -179,6 +179,8 @@ impl Fastdiff {
             .collect();
         let suffixes = tab_suffixes(&keys.iter().map(String::as_str).collect::<Vec<_>>());
         let mut close = None;
+        let mut plus = None;
+        let popover_open = self.open_pull_request.is_open();
         let mut drag = StripDrag::default();
         let slide_id = ui.id().with("tab-slide-until");
         let slide = tab_motion::sliding(ui.ctx(), slide_id);
@@ -257,12 +259,19 @@ impl Fastdiff {
                                 .inner;
                             drag.record(index, &handle);
                         }
+                        plus = Some(Self::open_pull_request_button(ui, popover_open));
                         if drag.dragged.is_some() {
                             scroll_strip_at_edge(ui);
                         }
                     },
                 );
             });
+        if let Some(plus) = plus {
+            if plus.clicked() {
+                self.open_pull_request.toggle();
+            }
+            self.show_open_popover(ui.ctx(), plus.rect);
+        }
         let overflows = strip.content_size.x > strip.inner_rect.width() + 0.5;
         let overflow_changed = overflows != overflowing;
         if overflow_changed {
@@ -399,6 +408,26 @@ impl Fastdiff {
         // The pointer may rest between events while the tab follows it.
         ui.ctx().request_repaint();
         (slot, close, shift)
+    }
+
+    fn open_pull_request_button(ui: &mut egui::Ui, open: bool) -> egui::Response {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+        let response = response.on_hover_text("Open a pull request");
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                ui.is_enabled(),
+                "Open a pull request",
+            )
+        });
+        let color = if open || response.hovered() || response.has_focus() {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        plus_icon(ui, rect, color);
+        focus_ring(ui, &response);
+        response
     }
 
     /// Window-wide controls: they apply to every tab, so they sit beside the tabs, not in a tab's toolbar.
@@ -575,6 +604,18 @@ fn tab_icon(
         TabKind::Repository => crate::sidebar::folder_icon(ui, icon, false, color),
     }
     response.hovered()
+}
+
+/// The + after the last tab, which opens the pull request popover. Weak until hovered or open.
+fn plus_icon(ui: &egui::Ui, rect: egui::Rect, color: egui::Color32) {
+    let center = rect.center();
+    let stroke = egui::Stroke::new(1.2, color);
+    for (a, b) in [
+        (egui::vec2(-4.0, 0.0), egui::vec2(4.0, 0.0)),
+        (egui::vec2(0.0, -4.0), egui::vec2(0.0, 4.0)),
+    ] {
+        ui.painter().line_segment([center + a, center + b], stroke);
+    }
 }
 
 /// The name button, the tab's keyboard stop; returns whether the pointer is over it.

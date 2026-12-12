@@ -1,0 +1,224 @@
+//! Opening a pull request from inside the app: the + button's popover and pasted links.
+use super::{Fastdiff, ReviewTab, tabs::tab_name};
+use egui::{Event, Key, RichText};
+use fastdiff_cli::{OpenRequest, OpenTarget};
+use fastdiff_core::{PullRequestSpec, View};
+
+const FIELD_ID: &str = "open-pull-request-field";
+const POPOVER_WIDTH: f32 = 300.0;
+const INVALID_INPUT: &str =
+    "Not a pull request. Paste https://github.com/<owner>/<repo>/pull/<number> or a number.";
+
+/// The + button's popover and the request waiting to be opened once the frame's panels are done.
+#[derive(Default)]
+pub(super) struct Entry {
+    popover: Option<Popover>,
+    pending: Option<OpenRequest>,
+}
+
+struct Popover {
+    text: String,
+    error: Option<String>,
+    /// The field takes focus on the first frame.
+    focus: bool,
+}
+
+impl Entry {
+    pub(super) fn is_open(&self) -> bool {
+        self.popover.is_some()
+    }
+
+    pub(super) fn toggle(&mut self) {
+        self.popover = match self.popover {
+            Some(_) => None,
+            None => Some(Popover {
+                text: String::new(),
+                error: None,
+                focus: true,
+            }),
+        };
+    }
+
+    pub(super) fn take_pending(&mut self) -> Option<OpenRequest> {
+        self.pending.take()
+    }
+}
+
+/// A link or a pull request number as typed in the popover: `https://github.com/o/r/pull/5`,
+/// `57`, or `#57`. A number means the pull request of remote `origin`.
+pub(super) fn parse_input(text: &str) -> Result<PullRequestSpec, String> {
+    let text = text.trim();
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return match digits.parse::<u64>() {
+            Ok(number) if number > 0 => Ok(PullRequestSpec {
+                repository: None,
+                number,
+            }),
+            _ => Err(INVALID_INPUT.into()),
+        };
+    }
+    PullRequestSpec::from_link(text).map_err(|_| INVALID_INPUT.into())
+}
+
+/// Pasted text that is a GitHub pull request link. A bare number is not: pasting one is
+/// ordinary text.
+fn pasted_link(text: &str) -> Option<PullRequestSpec> {
+    let text = text.trim();
+    text.starts_with("https://")
+        .then(|| PullRequestSpec::from_link(text).ok())
+        .flatten()
+}
+
+/// The request that opens `spec` in the repository the tab shows, or `None` when the tab has no
+/// repository. It keeps the tab's WSL target; theme options are left to the window.
+fn request_for(tab: &ReviewTab, spec: PullRequestSpec) -> Option<OpenRequest> {
+    if !tab.has_repository {
+        return None;
+    }
+    let mut request = tab.request.clone();
+    request.repository = tab.root.clone();
+    request.target = OpenTarget::Repository;
+    request.file = None;
+    request.view = View::All;
+    request.theme = false;
+    request.color_theme = None;
+    request.pull_request = Some(spec);
+    Some(request)
+}
+
+impl Fastdiff {
+    /// Shows the popover under the + button at `anchor`.
+    pub(super) fn show_open_popover(&mut self, context: &egui::Context, anchor: egui::Rect) {
+        let Some(popover) = &mut self.open_pull_request.popover else {
+            return;
+        };
+        let repository = self
+            .tabs
+            .get(self.selected_tab)
+            .filter(|tab| tab.has_repository)
+            .map(|tab| tab_name(&tab.root).to_owned());
+        let field_id = egui::Id::new(FIELD_ID);
+        let mut submitted = false;
+        let area = egui::Area::new(egui::Id::new("open-pull-request"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(anchor.left_bottom() + egui::vec2(0.0, 4.0))
+            .show(context, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(POPOVER_WIDTH);
+                    ui.label(RichText::new("Open a pull request").strong());
+                    let field = ui.add_enabled(
+                        repository.is_some(),
+                        egui::TextEdit::singleline(&mut popover.text)
+                            .id(field_id)
+                            .hint_text("Paste a pull request link or number")
+                            .desired_width(f32::INFINITY),
+                    );
+                    if std::mem::take(&mut popover.focus) {
+                        field.request_focus();
+                    }
+                    if field.changed() {
+                        popover.error = None;
+                    }
+                    submitted =
+                        field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+                    if let Some(error) = &popover.error {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                    let hint = match &repository {
+                        Some(name) => format!("Fetches into {name} \u{b7} Enter"),
+                        None => "Open a repository first".into(),
+                    };
+                    ui.label(RichText::new(hint).small().weak());
+                });
+            });
+        let outside = context.input(|input| {
+            input.pointer.any_pressed()
+                && input.pointer.interact_pos().is_some_and(|position| {
+                    !area.response.rect.contains(position) && !anchor.contains(position)
+                })
+        });
+        if outside || context.input(|input| input.key_pressed(Key::Escape)) {
+            self.open_pull_request.popover = None;
+            return;
+        }
+        if submitted {
+            self.submit_open_popover();
+        }
+    }
+
+    fn submit_open_popover(&mut self) {
+        let Some(popover) = &mut self.open_pull_request.popover else {
+            return;
+        };
+        match parse_input(&popover.text) {
+            Err(message) => popover.error = Some(message),
+            Ok(spec) => {
+                let request = self
+                    .tabs
+                    .get(self.selected_tab)
+                    .and_then(|tab| request_for(tab, spec));
+                if request.is_some() {
+                    self.open_pull_request.pending = request;
+                    self.open_pull_request.popover = None;
+                }
+            }
+        }
+    }
+
+    /// Pasting a pull request link outside a text field opens it.
+    pub(super) fn open_pasted_pull_request(&mut self, context: &egui::Context) {
+        let in_text_field = context.memory(|memory| {
+            memory.focused().is_some_and(|id| {
+                [FIELD_ID, "filename-filter", "diff-search"]
+                    .iter()
+                    .any(|name| id == egui::Id::new(*name))
+            })
+        });
+        if in_text_field {
+            return;
+        }
+        let spec = context.input_mut(|input| {
+            let index = input.events.iter().position(
+                |event| matches!(event, Event::Paste(text) if pasted_link(text).is_some()),
+            )?;
+            match input.events.remove(index) {
+                Event::Paste(text) => pasted_link(&text),
+                _ => None,
+            }
+        });
+        let request = spec.and_then(|spec| {
+            self.tabs
+                .get(self.selected_tab)
+                .and_then(|tab| request_for(tab, spec))
+        });
+        if request.is_some() {
+            self.open_pull_request.pending = request;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pasted_pull_request_links_open_and_other_text_does_not() {
+        let pr = |text: &str| pasted_link(text).map(|spec| (spec.repository, spec.number));
+        assert_eq!(
+            pr(" https://github.com/octo/repo/pull/5/files\n"),
+            Some((Some("octo/repo".into()), 5))
+        );
+        for text in [
+            "57",
+            "#57",
+            "hello world",
+            "https://github.com/octo/repo",
+            "https://example.com/octo/repo/pull/5",
+            "see https://github.com/octo/repo/pull/5",
+            "",
+        ] {
+            assert_eq!(pr(text), None, "{text:?}");
+        }
+    }
+}

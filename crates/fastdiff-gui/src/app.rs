@@ -43,6 +43,7 @@ mod markdown;
 mod markdown_links;
 #[cfg(test)]
 mod markdown_tests;
+mod open_pull_request;
 #[cfg(test)]
 mod path_tests;
 mod pull_request;
@@ -617,6 +618,7 @@ pub struct Fastdiff {
     help_open: bool,
     fallback_fonts: crate::fallback_fonts::Watch,
     appearance: theme_menu::Appearance,
+    open_pull_request: open_pull_request::Entry,
 }
 
 /// The `--color-theme` override of a request. A GUI that does not know the id ignores it.
@@ -658,6 +660,7 @@ impl Fastdiff {
             help_open: false,
             fallback_fonts: crate::fallback_fonts::Watch::default(),
             appearance,
+            open_pull_request: Default::default(),
         }
     }
 
@@ -1105,7 +1108,8 @@ impl Fastdiff {
             }
         });
         // Opened after the panel, which borrows the current tab.
-        if let Some(request) = link_request {
+        let pending = self.open_pull_request.take_pending();
+        for request in link_request.into_iter().chain(pending) {
             self.open(request, context);
         }
         self.help(context);

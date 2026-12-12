@@ -332,5 +332,28 @@ mod tests {
             assert_eq!(line, expected);
             assert!(!line.contains(['\u{2190}', '\u{2192}']));
         }
+
+        // The popover accepts a link, "57" or "#57"; anything else is an inline error.
+        let parse = |text: &str| {
+            crate::app::open_pull_request::parse_input(text)
+                .map(|spec| (spec.repository, spec.number))
+        };
+        assert_eq!(parse("57"), Ok((None, 57)));
+        assert_eq!(parse(" #57 "), Ok((None, 57)));
+        assert_eq!(
+            parse("https://github.com/octo/repo/pull/9/commits"),
+            Ok((Some("octo/repo".into()), 9))
+        );
+        for text in [
+            "",
+            "#",
+            "0",
+            "#0",
+            "5x",
+            "https://github.com/octo/repo",
+            "pull 5",
+        ] {
+            assert!(parse(text).is_err(), "{text:?}");
+        }
     }
 }

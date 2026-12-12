@@ -133,6 +133,7 @@ pub(super) fn viewer() -> Fastdiff {
         help_open: false,
         fallback_fonts: Default::default(),
         appearance: Default::default(),
+        open_pull_request: Default::default(),
         retired_workers: Vec::new(),
     }
 }
