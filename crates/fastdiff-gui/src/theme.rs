@@ -8,8 +8,11 @@ mod palettes;
 #[cfg(test)]
 mod tests;
 
-/// How much of a tab's color goes into the fill of the active tab.
-const ACTIVE_TAB_TINT: f32 = 0.01;
+/// Fill of the active tab in the fastdiff theme: egui's control gray stands out too much there.
+const FASTDIFF_ACTIVE_TAB: Color32 = Color32::from_rgb(0x2B, 0x2B, 0x2B);
+
+/// How much of a tab's color its icon takes while an inactive tab is hovered; the rest is panel.
+const HOVERED_TAB_ICON_STRENGTH: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ThemeId {
@@ -154,7 +157,8 @@ impl PullRequestStateColors {
     }
 }
 
-/// The color of the active tab's icon and underline, by what the tab shows.
+/// The color of the active tab's icon and underline, by what the tab shows. A hovered inactive tab
+/// takes a dimmed one.
 #[derive(Clone, Copy, Debug)]
 pub struct TabColors {
     pub repository: Color32,
@@ -236,13 +240,18 @@ impl Theme {
         }
     }
 
-    /// Fill of the active tab: the control fill with a little of the tab's color in it.
-    pub fn active_tab_fill(&self, color: Color32) -> Color32 {
+    /// Fill of the active tab, and of a tab while it is dragged.
+    pub fn active_tab_fill(&self) -> Color32 {
+        self.chrome
+            .as_ref()
+            .map_or(FASTDIFF_ACTIVE_TAB, |chrome| chrome.control)
+    }
+
+    /// A tab's color, dimmed toward the panel for the icon of a hovered inactive tab.
+    pub fn hovered_tab_icon(&self, color: Color32) -> Color32 {
         self.visuals()
-            .widgets
-            .inactive
-            .weak_bg_fill
-            .lerp_to_gamma(color, ACTIVE_TAB_TINT)
+            .panel_fill
+            .lerp_to_gamma(color, HOVERED_TAB_ICON_STRENGTH)
     }
 }
 

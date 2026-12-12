@@ -119,26 +119,34 @@ fn every_theme_meets_the_contrast_thresholds() {
                 4.5,
             );
         }
+        let active_tab = theme.active_tab_fill();
+        check(
+            theme,
+            "title on active tab",
+            visuals.strong_text_color(),
+            active_tab,
+            4.5,
+        );
         let tabs = theme.tab_colors();
         for (name, color) in [
             ("repository", tabs.repository),
             ("document", tabs.document),
             ("pull request", tabs.pull_request),
         ] {
-            let fill = theme.active_tab_fill(color);
-            check(
-                theme,
-                &format!("title on active {name} tab"),
-                visuals.strong_text_color(),
-                fill,
-                4.5,
-            );
             check(
                 theme,
                 &format!("icon on active {name} tab"),
                 color,
-                fill,
+                active_tab,
                 3.0,
+            );
+            // Dimmed on purpose: the icon's shape and the tab's name say the same thing.
+            check(
+                theme,
+                &format!("icon on hovered {name} tab"),
+                theme.hovered_tab_icon(color),
+                panel,
+                2.0,
             );
             check(
                 theme,

@@ -22,7 +22,10 @@ const TAB_DRAG_EDGE_ZONE: f32 = 24.0;
 /// Points the strip scrolls per frame while a dragged tab waits in the edge zone.
 const TAB_DRAG_EDGE_SCROLL_STEP: f32 = 8.0;
 
-/// What a tab shows, which decides its icon and its color while active.
+/// How far the ✕ goes from the text color to the strong one while the pointer is on it.
+const TAB_CLOSE_HOVER_STRENGTH: f32 = 0.5;
+
+/// What a tab shows, which decides its icon and its color while active or hovered.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TabKind {
     Repository,
@@ -525,10 +528,9 @@ impl Fastdiff {
         ui.painter().rect_filled(
             slot,
             tab_corner_radius(),
-            ui.visuals()
-                .widgets
-                .inactive
-                .weak_bg_fill
+            crate::theme::active(ui.ctx())
+                .app_theme()
+                .active_tab_fill()
                 .gamma_multiply(0.5),
         );
         // The pointer may rest between events while the tab follows it.
@@ -665,37 +667,41 @@ fn tab_body(
     } = view;
     let theme = crate::theme::active(ui.ctx()).app_theme();
     let color = kind.color(theme);
-    let fill = if selected {
-        theme.active_tab_fill(color)
-    } else if lifted {
-        ui.visuals().widgets.inactive.weak_bg_fill
+    let fill = if selected || lifted {
+        theme.active_tab_fill()
     } else {
         egui::Color32::TRANSPARENT
     };
-    let frame = egui::Frame::new()
+    let mut frame = egui::Frame::new()
         .fill(fill)
         .corner_radius(tab_corner_radius())
         .inner_margin(egui::Margin::symmetric(8, 4))
-        .show(ui, |ui| {
-            let icon_color = if selected {
-                color
-            } else {
-                ui.visuals().weak_text_color()
-            };
-            let mut hovered = tab_icon(ui, icon_color, kind, &mut act);
-            ui.add_space(4.0);
-            hovered |= tab_label(ui, title, name, selected, &mut act);
-            if let Some(folder) = folder {
-                ui.add_space(2.0);
-                hovered |= tab_suffix(ui, folder, &mut act);
-            }
-            ui.add_space(TAB_CLOSE_GAP);
-            close_control(ui, name, selected || hovered, &mut act)
-        });
-    if selected {
-        selected_underline(ui, &frame.response, color, reveal);
+        .begin(ui);
+    let content = &mut frame.content_ui;
+    let (icon, mut over_label) = tab_icon_slot(content, &mut act);
+    content.add_space(4.0);
+    over_label |= tab_label(content, title, name, selected, &mut act);
+    if let Some(folder) = folder {
+        content.add_space(2.0);
+        over_label |= tab_suffix(content, folder, &mut act);
     }
-    (frame.response.rect, frame.inner)
+    content.add_space(TAB_CLOSE_GAP);
+    let close = close_control(content, name, selected || over_label, &mut act);
+    // The icon answers to the whole tab, so it is painted once the size of the tab is known.
+    let hovered = ui.rect_contains_pointer(frame.content_ui.min_rect() + frame.frame.inner_margin);
+    let icon_color = if selected {
+        color
+    } else if hovered {
+        theme.hovered_tab_icon(color)
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    paint_tab_icon(&frame.content_ui, icon, icon_color, kind);
+    let response = frame.end(ui);
+    if selected {
+        selected_underline(ui, &response, color, reveal);
+    }
+    (response.rect, close)
 }
 
 pub(super) fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
@@ -718,13 +724,8 @@ fn text_width(ui: &egui::Ui, text: &str, style: egui::TextStyle, color: egui::Co
         .x
 }
 
-/// The tab's icon; returns whether the pointer is over it.
-fn tab_icon(
-    ui: &mut egui::Ui,
-    color: egui::Color32,
-    kind: TabKind,
-    act: &mut impl FnMut(TabAction),
-) -> bool {
+/// Room for the tab's icon; returns where to paint it and whether the pointer is over it.
+fn tab_icon_slot(ui: &mut egui::Ui, act: &mut impl FnMut(TabAction)) -> (egui::Rect, bool) {
     // Allocate the full label height so the icon centers on the name. CLICK without
     // FOCUSABLE: the name button is the tab's keyboard stop, not the icon.
     let (slot, response) =
@@ -733,12 +734,15 @@ fn tab_icon(
         act(TabAction::Select);
     }
     let icon = egui::Rect::from_center_size(slot.center(), egui::Vec2::splat(TAB_ICON_SIZE));
+    (icon, response.hovered())
+}
+
+fn paint_tab_icon(ui: &egui::Ui, icon: egui::Rect, color: egui::Color32, kind: TabKind) {
     match kind {
         TabKind::Document => crate::sidebar::document_icon(ui, icon, color),
         TabKind::PullRequest => crate::sidebar::pull_request_icon(ui, icon, color),
         TabKind::Repository => crate::sidebar::folder_icon(ui, icon, false, color),
     }
-    response.hovered()
 }
 
 /// The + after the last tab, which opens the pull request popover. Weak until hovered or open.
@@ -831,7 +835,9 @@ fn close_control(
     focus_ring(ui, &response);
     let center = response.rect.center();
     let color = if response.hovered() {
-        ui.visuals().strong_text_color()
+        ui.visuals()
+            .text_color()
+            .lerp_to_gamma(ui.visuals().strong_text_color(), TAB_CLOSE_HOVER_STRENGTH)
     } else if emphasized {
         ui.visuals().text_color()
     } else {
