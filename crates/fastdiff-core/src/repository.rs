@@ -1,6 +1,8 @@
 use crate::{
     CancelToken, CommittedComparison, Comparison, DiffDocument, Error, FileChange, GitPath,
-    MAX_DIFF_ROWS, MAX_PATCH_BYTES, MAX_SOURCE_BYTES, ReflogEntry, Result, View, patch,
+    MAX_DIFF_ROWS, MAX_PATCH_BYTES, MAX_SOURCE_BYTES, ReflogEntry, Result, TextDocument, View,
+    document::decode_document,
+    patch,
     process::{GitOutput, checked, git_command, join_scoped, run},
 };
 use std::{
@@ -636,6 +638,37 @@ impl Repository {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// The text of `path` as stored in `commit`, decoded like a working-tree document. The
+    /// commit must be a full object ID, never revision syntax, because it crosses the helper
+    /// boundary.
+    pub fn committed_text(
+        &self,
+        commit: &str,
+        path: &GitPath,
+        cancel: &CancelToken,
+    ) -> Result<TextDocument> {
+        validate_commit_id(commit)?;
+        let relative = path.relative_path()?;
+        let spec = GitPath([format!("{commit}:").as_bytes(), path.0.as_slice()].concat())
+            .to_path_buf()?
+            .into_os_string();
+        let mut command = git_command(&self.root);
+        command.args(["cat-file", "blob"]).arg(spec);
+        let output = match run(command, MAX_SOURCE_BYTES, cancel) {
+            Err(Error::OutputLimit) => {
+                return Err(Error::Document(
+                    "Document exceeds the 10 MiB loading limit".into(),
+                ));
+            }
+            output => output?,
+        };
+        let bytes = checked(output)?;
+        Ok(TextDocument {
+            path: self.root.join(relative).to_string_lossy().into_owned(),
+            text: decode_document(bytes)?,
+        })
     }
 
     fn blob_size(

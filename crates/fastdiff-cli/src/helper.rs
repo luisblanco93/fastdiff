@@ -26,15 +26,35 @@ pub struct RequestEnvelope {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HelperRequest {
     Hello,
-    Status { view: View },
-    PullRequest { spec: PullRequestSpec },
+    Status {
+        view: View,
+    },
+    PullRequest {
+        spec: PullRequestSpec,
+    },
     CurrentBranch,
-    Reflog { request: ReflogRequest },
+    Reflog {
+        request: ReflogRequest,
+    },
     ReflogSnapshot,
-    Document { path: String },
-    DocumentExists { path: GitPath },
-    Diff { change: FileChange, view: View },
-    Cancel { request_id: u64 },
+    Document {
+        path: String,
+    },
+    /// A file as stored in a commit, named by its full object ID.
+    CommittedDocument {
+        commit: String,
+        path: GitPath,
+    },
+    DocumentExists {
+        path: GitPath,
+    },
+    Diff {
+        change: FileChange,
+        view: View,
+    },
+    Cancel {
+        request_id: u64,
+    },
     Shutdown,
 }
 
@@ -376,6 +396,9 @@ fn execute(
         HelperRequest::PullRequest { spec } => repository
             .pull_request(&spec, token)
             .map(|status| HelperResponse::PullRequest { status }),
+        HelperRequest::CommittedDocument { commit, path } => repository
+            .committed_text(&commit, &path, token)
+            .map(|document| HelperResponse::Document { document }),
         HelperRequest::Diff { change, view } => repository
             .diff(&change, view, token)
             .map(|document| HelperResponse::Diff { document }),

@@ -1123,6 +1123,25 @@ fn pull_request_round_trips_through_the_helper_and_rejects_invalid_specs() {
         response(&mut child).response,
         HelperResponse::Error { .. }
     ));
+    // The pull request version of a file is read from its head commit.
+    let head = status.files[0].committed.as_ref().unwrap().head.clone();
+    let path = status.files[0].path.clone();
+    let request = |commit: &str| HelperRequest::CommittedDocument {
+        commit: commit.into(),
+        path: path.clone(),
+    };
+    send(&mut child, 4, request(&head));
+    let HelperResponse::Document { document } = response(&mut child).response else {
+        panic!("expected the committed text")
+    };
+    assert_eq!(document.text, "pull request\n");
+    send(&mut child, 5, request("HEAD"));
+    assert!(matches!(
+        response(&mut child).response,
+        HelperResponse::Error { .. }
+    ));
+    let json = serde_json::to_string(&request(&head)).unwrap();
+    assert!(json.contains(r#""type":"committed_document""#));
     send(&mut child, 3, HelperRequest::Shutdown);
     assert!(wait_for_exit(&mut child).success());
 }

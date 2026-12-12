@@ -159,6 +159,29 @@ impl Backend {
             }
         }
     }
+    /// A file as stored in `commit`, for the head version of a pull request file.
+    pub fn committed_document(
+        &self,
+        commit: &str,
+        path: &GitPath,
+        cancel: &CancelToken,
+    ) -> Result<TextDocument> {
+        match self {
+            Self::Local { repository, .. }
+            | Self::Document {
+                repository: Some(repository),
+                ..
+            } => repository
+                .committed_text(commit, path, cancel)
+                .map_err(|error| Error::Backend(error.to_string())),
+            Self::Wsl(client) => client.committed_document(commit, path, cancel),
+            Self::Document {
+                repository: None, ..
+            } => Err(Error::Backend(
+                "Document is outside a Git repository".into(),
+            )),
+        }
+    }
     pub fn document_exists(&self, path: &GitPath, cancel: &CancelToken) -> Result<bool> {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
@@ -489,6 +512,21 @@ impl HelperClient {
     }
     pub fn document(&self, path: &str, cancel: &CancelToken) -> Result<TextDocument> {
         match self.request(HelperRequest::Document { path: path.into() }, cancel)? {
+            HelperResponse::Document { document } => Ok(document),
+            response => Err(self.unexpected(response)),
+        }
+    }
+    pub fn committed_document(
+        &self,
+        commit: &str,
+        path: &GitPath,
+        cancel: &CancelToken,
+    ) -> Result<TextDocument> {
+        let request = HelperRequest::CommittedDocument {
+            commit: commit.into(),
+            path: path.clone(),
+        };
+        match self.request(request, cancel)? {
             HelperResponse::Document { document } => Ok(document),
             response => Err(self.unexpected(response)),
         }

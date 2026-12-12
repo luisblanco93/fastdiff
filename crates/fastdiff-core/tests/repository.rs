@@ -1802,6 +1802,37 @@ fn pull_request_fetches_into_private_refs_and_refreshes() {
         .comparisons[0]
         .patch;
     assert!(patch.contains("+updated"));
+
+    // A file's pull request version is read from the head commit, not the working tree.
+    let committed = b.committed.as_ref().unwrap();
+    let document = repository
+        .committed_text(&committed.head, &b.path, &cancel)
+        .unwrap();
+    assert_eq!(document.text, "updated\n");
+    assert!(document.path.ends_with('b'));
+    write(root, "b", "working tree\n");
+    assert_eq!(
+        repository
+            .committed_text(&committed.head, &b.path, &cancel)
+            .unwrap()
+            .text,
+        "updated\n"
+    );
+    for bad in ["HEAD", "pr", &"z".repeat(40)] {
+        assert!(repository.committed_text(bad, &b.path, &cancel).is_err());
+    }
+    let missing = fastdiff_core::GitPath(b"nope".to_vec());
+    assert!(
+        repository
+            .committed_text(&committed.head, &missing, &cancel)
+            .is_err()
+    );
+    let outside = fastdiff_core::GitPath(b"../a".to_vec());
+    assert!(
+        repository
+            .committed_text(&committed.head, &outside, &cancel)
+            .is_err()
+    );
 }
 
 #[test]
