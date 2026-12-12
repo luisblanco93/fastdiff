@@ -97,8 +97,9 @@ impl ReviewTab {
         }
     }
 
-    /// **Preview** (Markdown only) and **Source** for the file of this tab. A tab opened for one
-    /// file of another type has only one way to show it, so it gets no buttons.
+    /// **Preview** (Markdown only) and **Source** for the file of this tab, with **Diff** to
+    /// return to the changes. A tab opened for one file has no diff, and if it is not Markdown
+    /// only one way to show it, so it gets no buttons.
     pub(super) fn file_buttons(&mut self, ui: &mut egui::Ui) {
         let markdown = self.shows_markdown_file();
         let selected = self.has_git_views() && self.selected.is_some();
@@ -126,6 +127,14 @@ impl ReviewTab {
             if preview.clicked() {
                 self.markdown.set_source(false);
                 self.toggle_document(true);
+            }
+        }
+        if self.document_mode && selected {
+            let diff = ui
+                .add(egui::Button::selectable(false, "Diff"))
+                .on_hover_text("Back to the changes");
+            if diff.clicked() {
+                self.toggle_document(false);
             }
         }
     }

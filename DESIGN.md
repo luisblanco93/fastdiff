@@ -207,7 +207,7 @@ A single-window shell: tab strip (tabs left, window-wide UI scale and Help right
 - **Diff:** both panes share one vertical scroll position; each pane scrolls long lines horizontally with a fixed 64px gutter. Below 640px of diff width side-by-side becomes unified; it returns at 680px.
 - **Context folding:** unchanged runs longer than 8 lines collapse to 3 lines at each edge plus a fold row.
 - **Toolbar rows:** one row from 480px of width; below that, search on the first row and the Git views on the second. A tab opened for one file has no Git views. egui cannot wrap widget groups, so the break is an explicit threshold.
-- **Path row:** above the content, the selected path (truncated) at the left, Side by side | Unified (diffs only), Preview (Markdown only) | Source, and Copy at the right. It is always shown.
+- **Path row:** above the content, the selected path (truncated) at the left, Side by side | Unified (diffs only), Diff (only while a changed file is shown without its diff) | Preview (Markdown only) | Source, and Copy at the right. Below 360px of panel width the layout choice moves to a second row. It is always shown.
 - **Density:** compact by default; controls are reflowed, never hidden.
 
 ## Elevation & Depth

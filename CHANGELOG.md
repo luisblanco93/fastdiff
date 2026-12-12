@@ -12,7 +12,7 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 
 ### Changed
 
-- **Source** replaces **Full file** and **Git Diff**. It is available for every file in the changes list and shows the file without its diff; Markdown files also keep **Preview**. Click All, Unstaged, Staged, or Unpushed, or press Ctrl+1–4, to return to the diff. A tab opened for one file with `fastdiff <file>` now shows only that file; open the repository to see its diff.
+- **Source** replaces **Full file** and **Git Diff**. It is available for every file in the changes list and shows the file without its diff; Markdown files also keep **Preview**. The changes list now stays visible beside the file; click **Diff**, a Git view, or a file in the list, or press Ctrl+1–4, to return to the changes. A tab opened for one file with `fastdiff <file>` now shows only that file; open the repository to see its diff.
 
 ## [1.4.2] - 2026-12-09
 

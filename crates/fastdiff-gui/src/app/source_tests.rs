@@ -109,6 +109,32 @@ fn a_markdown_diff_offers_preview_and_source_and_highlights_the_one_shown() {
 }
 
 #[test]
+fn the_changes_stay_in_sight_and_diff_returns_to_them() {
+    for (path, label) in [
+        ("src/main.rs", "Source"),
+        ("docs/README.md", "Source"),
+        ("docs/README.md", "Preview"),
+    ] {
+        let mut harness = harness(path, |tab| tab.view = View::Unstaged);
+        assert!(!shown(&harness, "Diff"), "the diff is already shown");
+        click(&mut harness, label);
+        assert!(harness.state().tabs[0].document_mode);
+        assert!(shown(&harness, "src/main.rs"), "the file list is visible");
+        click(&mut harness, "Diff");
+        let tab = &harness.state().tabs[0];
+        assert!(!tab.document_mode, "{path}: {label}");
+        assert_eq!(tab.view, View::Unstaged);
+        assert!(highlighted(&harness, "Unstaged") && !highlighted(&harness, label));
+        // A click in the list also shows the diff of that file.
+        click(&mut harness, label);
+        click(&mut harness, "src/main.rs");
+        let tab = &harness.state().tabs[0];
+        assert!(!tab.document_mode, "{path}: {label}");
+        assert_eq!(tab.selected, Some(GitPath(b"src/main.rs".to_vec())));
+    }
+}
+
+#[test]
 fn a_deleted_file_has_no_source_and_an_image_shows_alone() {
     let harness_deleted = harness("docs/README.md", |tab| tab.full_available = false);
     for label in ["Source", "Preview"] {
@@ -146,6 +172,7 @@ fn a_tab_opened_for_one_file_stays_on_it() {
         let mut harness = file_tab(path);
         assert_eq!(shown(&harness, "Source"), markdown, "{path}");
         assert_eq!(shown(&harness, "Preview"), markdown, "{path}");
+        assert!(!shown(&harness, "Diff"), "{path}");
         for (label, key, _) in VIEWS {
             assert!(!shown(&harness, label), "{path}: {label}");
             harness.key_press_modifiers(egui::Modifiers::COMMAND, key);

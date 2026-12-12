@@ -150,6 +150,13 @@ fn narrow_toolbar_keeps_controls_and_filter_inside_window() {
                 rect.left() >= 0.0 && rect.right() <= width,
                 "{label}: {rect:?}"
             );
+            // The path row must not slide under the file list.
+            if ["Side by side", "Unified", "Preview", "Source", "Copy"].contains(&label) {
+                let files = harness
+                    .get_by_role_and_label(Role::Button, "src/main.rs")
+                    .rect();
+                assert!(rect.left() >= files.right(), "{width} {label}: {rect:?}");
+            }
         }
     }
 }

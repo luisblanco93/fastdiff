@@ -28,6 +28,8 @@ const SIDEBAR_TOP_GAP: f32 = 6.0;
 const BRANCH_LABEL_MAX_WIDTH: f32 = 360.0;
 /// Below this width the toolbar breaks into two rows; egui cannot wrap widget groups.
 const TWO_ROW_TOOLBAR_WIDTH: f32 = 480.0;
+/// Below this width the diff layout choice moves under the path row, so no button is cut off.
+const LAYOUT_ROW_WIDTH: f32 = 360.0;
 /// Width of the "N matches" label and its spacing, which only an active search adds to row one.
 const MATCH_COUNT_RESERVE: f32 = 80.0;
 
@@ -983,7 +985,8 @@ impl Fastdiff {
             });
         });
         let maximum_sidebar = (context.content_rect().width() * 0.4).max(1.0);
-        if tab.has_repository && (!tab.document_mode || tab.reflog_open) {
+        // A repository tab keeps its changes in sight, also while it shows a file itself.
+        if tab.has_git_views() || (tab.has_repository && tab.reflog_open) {
             egui::SidePanel::left("files")
                 .resizable(true)
                 .default_width(260.0_f32.min(maximum_sidebar))
@@ -1208,41 +1211,50 @@ impl Fastdiff {
         } else {
             tab.selected.as_ref().map(GitPath::display)
         };
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                Self::copy_menu(tab, ui);
-                tab.file_buttons(ui);
-                if !tab.document_mode {
-                    for (label, value) in [("Unified", true), ("Side by side", false)] {
-                        if ui
-                            .add(egui::Button::selectable(*unified == value, label))
-                            .on_hover_text(shortcuts::binding_label(
-                                "Diff layout for all tabs (Ctrl+Shift+U)",
-                            ))
-                            .clicked()
-                        {
-                            *unified = value;
-                        }
-                    }
+        let separate_layout = ui.available_width() < LAYOUT_ROW_WIDTH;
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        let right_to_left = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(row, right_to_left, |ui| {
+            Self::copy_menu(tab, ui);
+            tab.file_buttons(ui);
+            if !tab.document_mode && !separate_layout {
+                Self::layout_buttons(ui, unified);
+            }
+            // Not justified: only the text itself is clickable and highlighted.
+            let path_layout =
+                egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Min);
+            ui.with_layout(path_layout, |ui| {
+                if let Some(path) = &path {
+                    highlight::highlightable_label(
+                        ui,
+                        "path",
+                        path,
+                        egui::RichText::new(path).monospace(),
+                    );
                 }
-                // Not justified: only the text itself is clickable and highlighted.
-                let path_layout = egui::Layout::left_to_right(egui::Align::Center)
-                    .with_main_align(egui::Align::Min);
-                ui.with_layout(path_layout, |ui| {
-                    if let Some(path) = &path {
-                        highlight::highlightable_label(
-                            ui,
-                            "path",
-                            path,
-                            egui::RichText::new(path).monospace(),
-                        );
-                    }
-                });
-            },
-        );
+            });
+        });
+        if !tab.document_mode && separate_layout {
+            ui.allocate_ui_with_layout(row, right_to_left, |ui| {
+                Self::layout_buttons(ui, unified);
+            });
+        }
         ui.separator();
+    }
+
+    /// Added right to left, so Side by side appears first.
+    fn layout_buttons(ui: &mut egui::Ui, unified: &mut bool) {
+        for (label, value) in [("Unified", true), ("Side by side", false)] {
+            if ui
+                .add(egui::Button::selectable(*unified == value, label))
+                .on_hover_text(shortcuts::binding_label(
+                    "Diff layout for all tabs (Ctrl+Shift+U)",
+                ))
+                .clicked()
+            {
+                *unified = value;
+            }
+        }
     }
 
     fn copy_menu(tab: &mut ReviewTab, ui: &mut egui::Ui) {
