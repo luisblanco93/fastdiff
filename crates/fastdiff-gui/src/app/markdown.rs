@@ -101,7 +101,8 @@ impl ReviewTab {
     /// file of another type has only one way to show it, so it gets no buttons.
     pub(super) fn file_buttons(&mut self, ui: &mut egui::Ui) {
         let markdown = self.shows_markdown_file();
-        if !markdown && !(self.has_git_views() && self.selected.is_some()) {
+        let selected = self.has_git_views() && self.selected.is_some();
+        if !markdown && !selected {
             return;
         }
         let rendered =

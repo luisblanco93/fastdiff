@@ -36,7 +36,7 @@ pub enum ImageContent {
     Message(String),
 }
 
-/// The pictures of one comparison. `single` marks a picture shown on its own (Full file), whose
+/// The pictures of one comparison. `single` marks a picture shown on its own (Source), whose
 /// caption has no Before or After prefix.
 #[derive(Default)]
 pub struct ComparisonImages {
