@@ -19,7 +19,7 @@ const NETWORK_TIMEOUT: Duration = Duration::from_secs(180);
 const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const TEXT_LIMIT: usize = 200;
 const EXTRA_CHANGES: &str = "Comparing against the default branch: pull requests that target another branch may show extra changes.";
-const DETAILS_NOTICE: &str = "Pull request details and review comments unavailable (the GitHub CLI gh is missing, not signed in, or cannot see this pull request).";
+const DETAILS_NOTICE: &str = "Pull request details unavailable (the GitHub CLI gh is missing, not signed in, or cannot see this pull request).";
 const NOT_GITHUB_NOTICE: &str = "Pull request details are only available for GitHub remotes.";
 
 /// A failure that is shown as a notice instead of an error, so the tab still opens.

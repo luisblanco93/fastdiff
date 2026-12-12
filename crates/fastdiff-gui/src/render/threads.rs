@@ -14,7 +14,7 @@ use egui::{
 };
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use fastdiff_core::RowKind;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 /// Where source text starts in a pane; a card's text starts there too.
 const CODE_COLUMN: f32 = 64.0;
@@ -58,8 +58,8 @@ pub(crate) struct Threads {
     pub items: Vec<ThreadView>,
     group_open: bool,
     group_rows: usize,
-    /// Width, font size and layout the row counts were measured for.
-    measured: Option<(f32, f32, bool)>,
+    /// Width, font size, layout and system font the row counts were measured for.
+    measured: Option<(f32, f32, bool, bool)>,
     cache: CommonMarkCache,
     /// The thread the keyboard or the header arrows went to last.
     pub current: Option<usize>,
@@ -143,6 +143,12 @@ impl Threads {
             (0..self.items[index].rows).map(move |part| DisplayLine::Thread { index, part })
         };
         let mut result = Vec::with_capacity(lines.len() + self.items.len() * 8);
+        let mut under: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (index, item) in self.items.iter().enumerate() {
+            if let Some(row) = item.anchor {
+                under.entry(row).or_default().push(index);
+            }
+        }
         let mut lines = lines.into_iter().peekable();
         if let Some(label) = lines.next_if(|line| matches!(line, DisplayLine::Comparison(_))) {
             result.push(label);
@@ -162,13 +168,14 @@ impl Threads {
             };
             result.push(line);
             let Some((row, side)) = source else { continue };
-            for (index, item) in self.items.iter().enumerate() {
+            for &index in under.get(&row).into_iter().flatten() {
+                let old_side = self.items[index].thread.old_side;
                 let same_side = match side {
                     Side::Both => true,
-                    Side::Old => item.thread.old_side,
-                    Side::New => !item.thread.old_side,
+                    Side::Old => old_side,
+                    Side::New => !old_side,
                 };
-                if item.anchor == Some(row) && same_side {
+                if same_side {
                     result.extend(part_lines(index));
                 }
             }
@@ -229,30 +236,39 @@ impl Threads {
         font: f32,
         unified: bool,
     ) -> bool {
-        let key = (width, font, unified);
-        if self.items.is_empty() || self.measured == Some(key) {
+        if self.items.is_empty() {
+            return false;
+        }
+        // Windows loads the text font when it is first needed, one pass after the first card.
+        let system_font = super::markdown_font::preview_font_family(ui.ctx()).is_some();
+        let key = (width, font, unified, system_font);
+        if self.measured == Some(key) {
             return false;
         }
         self.measured = Some(key);
         let before: Vec<usize> = self.items.iter().map(|item| item.rows).collect();
-        let rows_for = |height: f32| ((height + 2.0 * CARD_GAP) / row_height).ceil() as usize;
-        let group_rows = rows_for(HEADER_HEIGHT);
+        let group_rows = rows_for(HEADER_HEIGHT, row_height);
         let group_changed = std::mem::replace(&mut self.group_rows, group_rows) != group_rows;
         for index in 0..self.items.len() {
             let card = self.card_rect(index, ui.max_rect(), unified);
-            let mut child = ui.new_child(
-                UiBuilder::new()
-                    .id_salt(("measure-thread", index))
-                    .max_rect(card)
-                    .invisible(),
-            );
-            let item = &self.items[index];
-            let (_, height) = contents(&mut child, item, &mut self.cache, card, font);
-            self.items[index].rows = rows_for(height);
-            self.items[index].height = height;
+            self.measure_card(ui, index, card, row_height, font);
         }
         let after = self.items.iter().map(|item| item.rows);
         group_changed || !before.into_iter().eq(after)
+    }
+
+    /// Lays one card out unseen, with the width of `card`.
+    fn measure_card(&mut self, ui: &mut Ui, index: usize, card: Rect, row_height: f32, font: f32) {
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .id_salt(("measure-thread", index))
+                .max_rect(card)
+                .invisible(),
+        );
+        let item = &mut self.items[index];
+        let (_, height) = contents(&mut child, item, &mut self.cache, card, font);
+        item.rows = rows_for(height, row_height);
+        item.height = height;
     }
 
     /// The card's rectangle inside the block of rows it covers.
@@ -296,7 +312,8 @@ impl Threads {
         let Action::Toggle = action else { return false };
         self.items[index].open = !self.items[index].open;
         self.current = None;
-        self.measured = None;
+        // Measured now, so the next pass already has the right rows.
+        self.measure_card(ui, index, card, row_height, font);
         true
     }
 
@@ -313,20 +330,30 @@ impl Threads {
         let block = Rect::from_min_size(top, vec2(width, height));
         ui.painter().rect_filled(block, 0.0, palette.surface);
         let card = card_in_pane(block, HEADER_HEIGHT);
-        let whole_file = self
-            .unplaced()
-            .filter(|(_, item)| item.thread.whole_file)
-            .count();
-        let outdated = self.unplaced().count() - whole_file;
-        let label = match (outdated, whole_file) {
-            (0, files) => count(files, "comment on the file", "comments on the file"),
-            (old, 0) => count(old, "outdated thread", "outdated threads"),
-            (old, files) => format!(
-                "{}, {}",
-                count(old, "outdated thread", "outdated threads"),
-                count(files, "comment on the file", "comments on the file")
+        let (mut outdated, mut whole_file, mut elsewhere) = (0, 0, 0);
+        for (_, item) in self.unplaced() {
+            if item.thread.whole_file {
+                whole_file += 1;
+            } else if item.thread.outdated {
+                outdated += 1;
+            } else {
+                elsewhere += 1;
+            }
+        }
+        let label = [
+            (outdated, "outdated thread", "outdated threads"),
+            (whole_file, "comment on the file", "comments on the file"),
+            (
+                elsewhere,
+                "thread on a line outside this diff",
+                "threads on lines outside this diff",
             ),
-        };
+        ]
+        .into_iter()
+        .filter(|(number, _, _)| *number > 0)
+        .map(|(number, one, many)| count(number, one, many))
+        .collect::<Vec<_>>()
+        .join(", ");
         let colors = card_colors(ui, true);
         paint_card(ui, card, false, false, &colors);
         let mut child = ui.new_child(UiBuilder::new().id_salt("thread-group").max_rect(card));
@@ -346,7 +373,6 @@ impl Threads {
         });
         if response.clicked() {
             self.group_open = !self.group_open;
-            self.measured = None;
         }
         response.clicked()
     }
@@ -364,6 +390,11 @@ fn anchor(thread: &ReviewThread, document: &PreparedDocument) -> Option<usize> {
         };
         row.kind != RowKind::Header && number == Some(line)
     })
+}
+
+/// The diff rows a card of `height` covers, with its gaps.
+fn rows_for(height: f32, row_height: f32) -> usize {
+    ((height + 2.0 * CARD_GAP) / row_height).ceil() as usize
 }
 
 fn count(count: usize, one: &str, many: &str) -> String {
@@ -578,6 +609,15 @@ fn replies(
     painter.hline(x + BEND..=last.x - 4.0, last.y, stroke);
 }
 
+/// Whether a line separates a table's header from its rows, as in `| --- | :-: |`.
+fn has_table(markdown: &str) -> bool {
+    markdown.lines().any(|line| {
+        line.contains('|')
+            && line.contains('-')
+            && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+    })
+}
+
 fn comment_body(
     ui: &mut Ui,
     index: usize,
@@ -595,10 +635,29 @@ fn comment_body(
         for (part, content) in comment.body.iter().enumerate() {
             match content {
                 BodyPart::Markdown(text) => {
-                    ui.push_id(part, |ui| CommonMarkViewer::new().show(ui, cache, text));
+                    ui.push_id(part, |ui| {
+                        if !has_table(text) {
+                            CommonMarkViewer::new().show(ui, cache, text);
+                            return;
+                        }
+                        // A table can be wider than the card; the text around it still wraps.
+                        let width = ui.available_width();
+                        egui::ScrollArea::horizontal()
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.set_max_width(width);
+                                CommonMarkViewer::new().show(ui, cache, text);
+                            });
+                    });
                 }
                 BodyPart::Suggestion(lines) => suggestion(ui, lines, font),
             }
+        }
+        if comment.cut {
+            ui.add(
+                egui::Label::new("This comment is longer. Read the rest on GitHub.")
+                    .selectable(false),
+            );
         }
     });
     // A link in a comment never opens a local file.
@@ -814,8 +873,41 @@ mod tests {
                 )),
                 summary: format!("body{id}"),
                 age: "today".into(),
+                cut: false,
             }],
         })
+    }
+
+    #[test]
+    fn a_table_wider_than_the_card_does_not_widen_the_card() {
+        let cell = "wide".repeat(60);
+        let table = format!("| a | b |\n| --- | :-: |\n| {cell} | {cell} |");
+        assert!(has_table(&table) && !has_table("a - b | c\n---\n"));
+        let comment = ReviewComment {
+            author: "ana".into(),
+            by_pull_author: false,
+            body: crate::review_comments::body_parts(&table),
+            summary: String::new(),
+            age: String::new(),
+            cut: true,
+        };
+        let mut cache = CommonMarkCache::default();
+        let mut used = 0.0;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(500.0, 400.0))
+            .build_ui(|ui| {
+                ui.set_max_width(300.0);
+                comment_body(ui, 0, &comment, &mut cache, 13.0);
+                used = ui.min_rect().width();
+            });
+        harness.run();
+        assert!(
+            harness
+                .query_by_label("This comment is longer. Read the rest on GitHub.")
+                .is_some()
+        );
+        drop(harness);
+        assert!(used <= 300.5, "{used}");
     }
 
     #[test]

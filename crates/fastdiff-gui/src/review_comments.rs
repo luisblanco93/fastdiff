@@ -4,6 +4,8 @@ use fastdiff_core::ReviewThreads;
 use std::{collections::BTreeSet, sync::Arc, time::SystemTime};
 
 const SECONDS_PER_DAY: i64 = 86_400;
+/// Longer comments are cut: every open card is laid out, also the ones out of view.
+const MAX_BODY_CHARS: usize = 16_000;
 
 #[derive(Debug)]
 pub struct ReviewComment {
@@ -11,6 +13,8 @@ pub struct ReviewComment {
     /// The person who opened the pull request wrote it.
     pub by_pull_author: bool,
     pub body: Vec<BodyPart>,
+    /// The end of the comment is only on GitHub.
+    pub cut: bool,
     /// The first line of the body, for a collapsed card.
     pub summary: String,
     pub age: String,
@@ -61,11 +65,14 @@ pub fn prepare(review: &ReviewThreads, pull_author: Option<&str>) -> Vec<Arc<Rev
         .map(str::to_ascii_lowercase)
         .collect();
     let comment = |comment: &fastdiff_core::ReviewComment| {
-        let body = body_parts(&comment.body);
+        let end = comment.body.char_indices().nth(MAX_BODY_CHARS);
+        let shown = end.map_or(comment.body.as_str(), |(end, _)| &comment.body[..end]);
+        let body = body_parts(shown);
         ReviewComment {
             author: comment.author.clone(),
             by_pull_author: Some(comment.author.as_str()) == pull_author,
             summary: summary(&body),
+            cut: end.is_some(),
             body: body
                 .into_iter()
                 .map(|part| match part {
@@ -275,7 +282,10 @@ mod tests {
                 "cc [@octo](https://github.com/octo)\n".into()
             )]
         );
-        assert_eq!(threads[0].omitted, 3);
+        assert_eq!((threads[0].omitted, first.cut), (3, false));
+        let mut long = review.clone();
+        long.threads[0].comments[0].body = "é".repeat(MAX_BODY_CHARS + 1);
+        assert!(prepare(&long, None)[0].comments[0].cut);
         // 2026-12-12T00:00:00Z
         let age = |date| age(date, 1_797_033_600);
         assert_eq!(age("2026-12-10T09:00:00Z").as_deref(), Some("2 days ago"));

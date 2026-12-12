@@ -262,8 +262,6 @@ impl PullRequestGlyph {
     }
 }
 
-/// A pull request: two branch dots joined on the left, a third on the right whose line bends
-/// toward them with an arrowhead. Drawn like the other tab icons, 11px square.
 /// A speech bubble: an outlined box with a tail at the lower left.
 pub(crate) fn comment_icon(ui: &Ui, rect: Rect, color: Color32) {
     let (left, right) = (rect.left() + 0.5, rect.right() - 0.5);
@@ -286,6 +284,8 @@ pub(crate) fn comment_icon(ui: &Ui, rect: Rect, color: Color32) {
     ));
 }
 
+/// A pull request: two branch dots joined on the left, a third on the right whose line bends
+/// toward them with an arrowhead. Drawn like the other tab icons, 11px square.
 pub(crate) fn pull_request_icon(ui: &Ui, rect: Rect, color: Color32) {
     pull_request_state_icon(ui, rect, color, PullRequestGlyph::Open);
 }
