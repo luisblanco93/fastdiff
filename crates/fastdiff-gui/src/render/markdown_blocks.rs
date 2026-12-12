@@ -5,6 +5,7 @@
 //! egui_commonmark also sizes H2 to H6 at fixed points between the body and H1, so every level
 //! looks nearly as large as H1. A heading drawn as its own document can get its level's size.
 //! It also puts top-level bullets flush with the text; a list drawn on its own can be indented.
+//! YAML front matter would read as a rule and a heading, so it becomes a code block instead.
 
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
 use std::ops::Range;
@@ -223,9 +224,55 @@ fn heading_text(content: &str) -> String {
     }
 }
 
-/// Returns the document as prose, table, and heading blocks in order. Link reference definitions
-/// that a block uses are copied into it so reference links keep resolving after the split.
+/// Splits YAML front matter off the start of a document: the source between the `---` line that
+/// opens the file and the next `---` or `...` line, then the rest of the document. The first line
+/// that is not a comment must look like `key:`, so a document that opens with a rule stays Markdown.
+///
+/// pulldown_cmark's own metadata option is not used: it also matches between rules further down.
+fn split_front_matter(text: &str) -> Option<(&str, &str)> {
+    let mut lines = text.split_inclusive('\n');
+    let opening = lines.next().filter(|line| line.trim_end() == "---")?;
+    let mut end = opening.len();
+    for line in lines {
+        if matches!(line.trim_end(), "---" | "...") {
+            let yaml = &text[opening.len()..end];
+            let first = yaml.lines().find(|line| !line.starts_with('#'))?.trim_end();
+            let has_key = first.ends_with(':') || first.contains(": ");
+            return has_key.then_some((yaml, &text[end + line.len()..]));
+        }
+        end += line.len();
+    }
+    None
+}
+
+/// Front matter as a fenced code block, with a fence longer than any run of backticks inside it.
+fn front_matter_block(yaml: &str) -> MarkdownBlock {
+    let longest_run = yaml
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    let fence = "`".repeat(3.max(longest_run + 1));
+    MarkdownBlock {
+        kind: BlockKind::Prose,
+        text: format!("{fence}yaml\n{yaml}{fence}\n"),
+    }
+}
+
+/// Returns the document as prose, table, heading, and list blocks in order, after its front matter
+/// if it has any.
 pub(crate) fn split_blocks(text: &str) -> Vec<MarkdownBlock> {
+    match split_front_matter(text) {
+        Some((yaml, body)) => std::iter::once(front_matter_block(yaml))
+            .chain(split_body(body))
+            .collect(),
+        None => split_body(text),
+    }
+}
+
+/// Splits Markdown without front matter. Link reference definitions that a block uses are copied
+/// into it so reference links keep resolving after the split.
+fn split_body(text: &str) -> Vec<MarkdownBlock> {
     let (splits, definitions) = scan(text);
     if splits.is_empty() {
         return if text.trim().is_empty() {
@@ -511,6 +558,38 @@ mod tests {
             ("para\n\n---\n\nmore\n", BlockKind::Prose),
         ] {
             assert_eq!(kinds(&split_blocks(text)), [kind], "{text}");
+        }
+    }
+
+    #[test]
+    fn front_matter_becomes_a_yaml_code_block_before_the_document() {
+        let blocks =
+            split_blocks("---\n# note\nname: x\ncolors:\n  ink: \"#181B21\"\n---\n\n# Title\n");
+        assert_eq!(kinds(&blocks), [BlockKind::Prose, BlockKind::Heading(1)]);
+        assert_eq!(
+            texts(&blocks),
+            [
+                "```yaml\n# note\nname: x\ncolors:\n  ink: \"#181B21\"\n```\n",
+                "# Title"
+            ]
+        );
+        // Backticks in the YAML cannot close the fence; `...` also ends front matter.
+        assert_eq!(
+            texts(&split_blocks("---\na: ```\n...")),
+            ["````yaml\na: ```\n````\n"]
+        );
+    }
+
+    #[test]
+    fn rules_and_headings_are_not_front_matter() {
+        for text in [
+            "---\n\nname: x\n\n---\n",
+            "---\nA title\n---\n",
+            "---\nname: x\n",
+            "---\n---\n",
+            "intro\n\n---\nname: x\n---\n",
+        ] {
+            assert_eq!(split_front_matter(text), None, "{text:?}");
         }
     }
 
