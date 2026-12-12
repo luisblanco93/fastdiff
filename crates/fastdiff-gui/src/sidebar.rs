@@ -114,6 +114,21 @@ impl FileTree {
         selected: Option<&GitPath>,
         theme: bool,
     ) -> Option<usize> {
+        self.show_with_menu(ui, root, files, filter, selected, theme, None)
+    }
+
+    /// Like `show`, with a context menu on each file row that `menu` fills in for that file.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_with_menu(
+        &mut self,
+        ui: &mut Ui,
+        root: &str,
+        files: &[FileChange],
+        filter: &mut String,
+        selected: Option<&GitPath>,
+        theme: bool,
+        mut menu: Option<&mut dyn FnMut(&mut Ui, &FileChange)>,
+    ) -> Option<usize> {
         search_field(ui, filter);
         self.rows(filter);
         let mut choice = self.keyboard(ui, filter);
@@ -146,6 +161,9 @@ impl FileTree {
                 let file = row.file.and_then(|index| files.get(index));
                 let selected = file.is_some_and(|file| Some(&file.path) == selected);
                 let response = row_button(ui, &row, file, selected, expanded, theme);
+                if let (Some(menu), Some(file)) = (menu.as_deref_mut(), file) {
+                    response.context_menu(|ui| menu(ui, file));
+                }
                 #[cfg(test)]
                 {
                     self.rendered_rows += 1;

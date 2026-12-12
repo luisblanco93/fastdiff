@@ -209,7 +209,7 @@ A single-window shell: tab strip (tabs left, window-wide UI scale and Help right
 - **Diff:** both panes share one vertical scroll position; each pane scrolls long lines horizontally with a fixed 64px gutter. Below 640px of diff width side-by-side becomes unified; it returns at 680px.
 - **Context folding:** unchanged runs longer than 8 lines collapse to 3 lines at each edge plus a fold row.
 - **Toolbar rows:** one row from 620px of width; below that, search and Full file / Git Diff on the first row and the Git views on the second. egui cannot wrap widget groups, so the break is an explicit threshold.
-- **Path row:** above the content, the selected path (truncated) at the left, Side by side | Unified and Copy at the right. It is always shown.
+- **Path row:** above the content, the selected path (truncated, monospace) at the left and Side by side | Unified at the right. It is always shown. There is no Copy button: right-clicking the path, or a file in the tree, opens a context menu with Copy path and, for the shown file, Copy comparison / Copy patch / Copy source (hover text on the path: "Right-click to copy"). Keyboard copy shortcuts are unchanged.
 - **Density:** compact by default; controls are reflowed, never hidden.
 
 ## Elevation & Depth
@@ -237,7 +237,7 @@ Compact and utilitarian: small, unadorned, every state legible.
 - **Window controls:** UI −, zoom percentage, UI +, and Help sit at the right end of the tab row.
 
 ### Toolbar buttons
-- **Shape:** 2px radius. Plain buttons (Copy, search arrows) have a Chrome Control fill; the Full file / Git Diff, Git view and layout choices are frameless until selected.
+- **Shape:** 2px radius. Plain buttons (the search arrows) have a Chrome Control fill; the Full file / Git Diff, Git view and layout choices are frameless until selected.
 - **Selected (Full file / Git Diff / All / Unstaged / Staged / Unpushed / Side by side / Unified):** Chrome Selection fill with Chrome Focus label.
 - **Disabled:** dimmed; Git filters are disabled in Full file mode.
 - **Pull request button:** in a pull request tab, one selected-style button ("PR #123" with the pull request glyph) stands where the Git view buttons are, and the Full file / Git Diff group is left out because a pull request has one view. The toolbar reads search, then this button. It has no action, a focus ring, and the hover text "Pull request #123".

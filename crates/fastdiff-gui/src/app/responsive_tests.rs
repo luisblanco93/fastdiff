@@ -134,7 +134,6 @@ fn narrow_toolbar_keeps_controls_and_filter_inside_window() {
             "Unpushed",
             "Side by side",
             "Unified",
-            "Copy",
             "100%",
             "UI −",
             "UI +",
@@ -582,14 +581,14 @@ fn tabs_with_the_same_name_show_their_parent_folder() {
 }
 
 #[test]
-fn path_row_keeps_copy_and_layout_choice_without_a_selected_file() {
+fn path_row_keeps_the_layout_choice_without_a_selected_file() {
     let mut app = viewer();
     app.tabs[0].selected = None;
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1100.0, 720.0))
         .build_state(|context, app| app.show(context), app);
     harness.run();
-    for label in ["Copy", "Side by side", "Unified"] {
+    for label in ["Side by side", "Unified"] {
         assert!(harness.query_by_label(label).is_some(), "{label}");
     }
     harness.get_by_label("Unified").click();

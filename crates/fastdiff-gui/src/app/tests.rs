@@ -432,7 +432,9 @@ fn toolbar_ui_zoom_stays_within_readable_bounds() {
 #[test]
 fn copy_menu_selects_comparison_and_copies_original_patch_source_and_path() {
     let mut harness = Harness::new_state(|context, app| app.show(context), viewer());
-    harness.get_by_label("Copy").click();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Label, "src/main.rs")
+        .click_secondary();
     harness.run();
     assert!(
         harness
@@ -448,7 +450,9 @@ fn copy_menu_selects_comparison_and_copies_original_patch_source_and_path() {
         ("Copy path", "src/main.rs"),
     ] {
         if harness.query_by_label(label).is_none() {
-            harness.get_by_label("Copy").click();
+            harness
+                .get_by_role_and_label(egui::accesskit::Role::Label, "src/main.rs")
+                .click_secondary();
             harness.run();
         }
         harness.get_by_label(label).click();
@@ -461,6 +465,17 @@ fn copy_menu_selects_comparison_and_copies_original_patch_source_and_path() {
         );
         harness.run();
     }
+    // A file row has the same menu, acting on that row's file.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "src/main.rs")
+        .click_secondary();
+    harness.run();
+    assert!(harness.query_by_label("Copy patch").is_some());
+    harness.get_by_label("Copy path").click();
+    harness.step();
+    assert!(harness.output().platform_output.commands.iter().any(
+        |command| matches!(command, egui::OutputCommand::CopyText(text) if text == "src/main.rs")
+    ));
 }
 
 #[test]
@@ -471,20 +486,20 @@ fn copy_menu_disables_comparison_actions_without_git_comparison_data() {
         app.tabs[0].document_mode = full_document;
         if !full_document {
             app.tabs[0].presentation = None;
-            app.tabs[0].selected = None;
         }
         let mut harness = Harness::new_state(|context, app| app.show(context), app);
-        harness.get_by_label("Copy").click();
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Label, "src/main.rs")
+            .click_secondary();
         harness.run();
         for label in ["Copy patch", "Copy source"] {
             assert!(harness.get_by_label(label).accesskit_node().is_disabled());
         }
-        assert_eq!(
-            harness
+        assert!(
+            !harness
                 .get_by_label("Copy path")
                 .accesskit_node()
-                .is_disabled(),
-            !full_document
+                .is_disabled()
         );
     }
 }
@@ -1360,7 +1375,6 @@ fn reflog_panel_preserves_diff_controls_and_supports_shortcut_and_refresh() {
         "Next match",
         "Unified",
         "All",
-        "Copy",
     ] {
         assert!(harness.query_by_label(label).is_some(), "{label}");
     }

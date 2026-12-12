@@ -1269,7 +1269,6 @@ impl Fastdiff {
             egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
-                Self::copy_menu(tab, ui);
                 if tab.markdown_eligible() && !tab.is_pull_request() {
                     tab.markdown_mode_buttons(ui);
                 } else {
@@ -1302,7 +1301,9 @@ impl Fastdiff {
                             "path",
                             path,
                             egui::RichText::new(path).monospace(),
-                        );
+                        )
+                        .on_hover_text("Right-click to copy")
+                        .context_menu(|ui| Self::copy_menu(tab, ui, path, None));
                     }
                 });
             },
@@ -1310,59 +1311,55 @@ impl Fastdiff {
         ui.separator();
     }
 
-    fn copy_menu(tab: &mut ReviewTab, ui: &mut egui::Ui) {
-        ui.menu_button("Copy", |ui| {
-            let path = if tab.request.target == OpenTarget::Document {
-                Some(tab.request.repository.clone())
-            } else {
-                tab.selected.as_ref().map(GitPath::display)
-            };
-            if ui
-                .add_enabled(path.is_some(), egui::Button::new("Copy path"))
-                .clicked()
-            {
-                if let Some(path) = path {
-                    ui.ctx().copy_text(path);
-                }
-                ui.close();
-            }
-            ui.separator();
-            let available = !tab.document_mode
-                && tab.presentation.as_ref().is_some_and(|p| {
-                    p.document
-                        .document
-                        .comparisons
-                        .get(tab.comparison)
-                        .is_some()
-                });
-            ui.add_enabled_ui(available, |ui| {
-                if let Some(presentation) = &mut tab.presentation {
-                    let comparisons = &presentation.document.document.comparisons;
-                    if let Some(comparison) = comparisons.get(tab.comparison) {
-                        ui.label(format!("Copy comparison: {}", comparison.label));
-                    }
-                    if comparisons.len() > 1 {
-                        let previous = tab.comparison;
-                        for (index, comparison) in comparisons.iter().enumerate() {
-                            ui.selectable_value(
-                                &mut tab.comparison,
-                                index,
-                                format!("{} comparison", comparison.label),
-                            );
-                        }
-                        if previous != tab.comparison {
-                            presentation.clear_selection();
-                        }
-                        ui.separator();
-                    }
-                }
-                for (label, source) in [("Copy patch", false), ("Copy source", true)] {
-                    if ui.button(label).clicked() {
-                        tab.copy_comparison(ui.ctx(), source);
-                        ui.close();
-                    }
-                }
+    /// The copy actions of a right-click menu. `path` is what Copy path copies. The comparison
+    /// actions copy the shown file's selected comparison: the path row's menu always lists them
+    /// (disabled when nothing is loaded), a file row's menu only when that file is shown.
+    fn copy_menu(tab: &mut ReviewTab, ui: &mut egui::Ui, path: &str, row: Option<&GitPath>) {
+        if ui.button("Copy path").clicked() {
+            ui.ctx().copy_text(path.to_owned());
+            ui.close();
+        }
+        let available = !tab.document_mode
+            && tab.presentation.as_ref().is_some_and(|p| {
+                p.document
+                    .document
+                    .comparisons
+                    .get(tab.comparison)
+                    .is_some()
             });
+        if row.is_some_and(|row| tab.selected.as_ref() != Some(row))
+            || (row.is_some() && !available)
+        {
+            return;
+        }
+        ui.separator();
+        ui.add_enabled_ui(available, |ui| {
+            if let Some(presentation) = &mut tab.presentation {
+                let comparisons = &presentation.document.document.comparisons;
+                if let Some(comparison) = comparisons.get(tab.comparison) {
+                    ui.label(format!("Copy comparison: {}", comparison.label));
+                }
+                if comparisons.len() > 1 {
+                    let previous = tab.comparison;
+                    for (index, comparison) in comparisons.iter().enumerate() {
+                        ui.selectable_value(
+                            &mut tab.comparison,
+                            index,
+                            format!("{} comparison", comparison.label),
+                        );
+                    }
+                    if previous != tab.comparison {
+                        presentation.clear_selection();
+                    }
+                    ui.separator();
+                }
+            }
+            for (label, source) in [("Copy patch", false), ("Copy source", true)] {
+                if ui.button(label).clicked() {
+                    tab.copy_comparison(ui.ctx(), source);
+                    ui.close();
+                }
+            }
         });
     }
 
@@ -1405,14 +1402,25 @@ impl Fastdiff {
         ui.shrink_clip_rect(ui.available_rect_before_wrap());
         ui.add_space(SIDEBAR_TOP_GAP);
         let previous_filter = tab.filter.clone();
-        let selected = tab.tree.show(
+        // The tree is taken out of the tab while it draws, so a row's context menu can use the tab.
+        let mut tree = std::mem::take(&mut tab.tree);
+        let mut filter = std::mem::take(&mut tab.filter);
+        let files = Arc::clone(&tab.files);
+        let root = tab.root.clone();
+        let current = tab.selected.clone();
+        let selected = tree.show_with_menu(
             ui,
-            &tab.root,
-            &tab.files,
-            &mut tab.filter,
-            tab.selected.as_ref(),
+            &root,
+            &files,
+            &mut filter,
+            current.as_ref(),
             theme,
+            Some(&mut |ui: &mut egui::Ui, file: &FileChange| {
+                Self::copy_menu(tab, ui, &file.path.display(), Some(&file.path));
+            }),
         );
+        tab.tree = tree;
+        tab.filter = filter;
         if previous_filter != tab.filter {
             tab.visible_files = tab.tree.filtered_files(&tab.filter);
         }
