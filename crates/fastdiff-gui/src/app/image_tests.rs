@@ -86,10 +86,18 @@ fn changed_images_show_before_and_after_with_captions_and_fit_the_layout() {
     let before = harness.get_by_label(&caption("Before")).rect();
     let after = harness.get_by_label(&caption("After")).rect();
     assert!(after.left() > before.right() && (after.top() - before.top()).abs() < 1.0);
+    // Each picture is centered under its caption, and the heading over both columns.
+    for (role, center) in [("Before", before.center().x), ("After", after.center().x)] {
+        let label = format!("Image: {}", caption(role));
+        let picture = harness.get_by_label(&label).rect();
+        assert!((picture.center().x - center).abs() < 1.0, "{role}");
+    }
+    let heading = harness.get_by_label("Untracked").rect().center().x;
+    assert!((heading - (before.center().x + after.center().x) / 2.0).abs() < 1.0);
     show(&mut harness, both, true);
     let before = harness.get_by_label(&caption("Before")).rect();
     let after = harness.get_by_label(&caption("After")).rect();
-    assert!(after.top() > before.bottom() && (after.left() - before.left()).abs() < 1.0);
+    assert!(after.top() > before.bottom() && (after.center().x - before.center().x).abs() < 1.0);
 
     // A deleted image has only a Before; a failing side explains itself and spares the other.
     show(

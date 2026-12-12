@@ -10,6 +10,8 @@ use crate::worker::{
 const CHECKER_CELL: f32 = 8.0;
 /// Room kept below the heading and caption, so one picture fits the panel without scrolling.
 const CHROME_HEIGHT: f32 = 64.0;
+/// A lone file has only its caption, and the same gap as the trailing one stays above it.
+const LONE_CHROME_HEIGHT: f32 = 36.0;
 const MIN_PICTURE_HEIGHT: f32 = 120.0;
 /// Narrower columns would make a picture too small to judge; the layout stacks instead.
 const MIN_COLUMN_WIDTH: f32 = 220.0;
@@ -29,12 +31,20 @@ pub(crate) fn show(
     } else {
         height
     };
-    let picture_height = (max_height - CHROME_HEIGHT).max(MIN_PICTURE_HEIGHT);
+    let chrome = if document.is_document {
+        LONE_CHROME_HEIGHT
+    } else {
+        CHROME_HEIGHT
+    };
+    let picture_height = (max_height - chrome).max(MIN_PICTURE_HEIGHT);
     egui::ScrollArea::vertical()
         .id_salt(id)
         .max_height(max_height)
         .auto_shrink([false, share_with_rows])
         .show(ui, |ui| {
+            if document.is_document {
+                ui.add_space(space_above(ui, document, max_height, picture_height));
+            }
             for (index, images) in document.images.iter().enumerate() {
                 if images.is_empty() {
                     continue;
@@ -42,12 +52,32 @@ pub(crate) fn show(
                 if !document.is_document {
                     let label = &document.document.comparisons[index].label;
                     let color = crate::theme::active(ui.ctx()).app_theme().header;
-                    ui.label(RichText::new(label).strong().color(color));
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new(label).strong().color(color));
+                    });
                 }
                 comparison(ui, images, unified, picture_height);
                 ui.add_space(8.0);
             }
         });
+}
+
+/// The gap that centers a lone picture and its caption in the panel.
+fn space_above(
+    ui: &egui::Ui,
+    document: &PreparedDocument,
+    panel_height: f32,
+    picture_height: f32,
+) -> f32 {
+    let Some(ImageContent::Loaded(image)) = document
+        .images
+        .first()
+        .and_then(|images| images.after.as_ref())
+    else {
+        return 0.0;
+    };
+    let picture = display_size(image, ui.available_width(), picture_height).y;
+    ((panel_height - LONE_CHROME_HEIGHT - picture) / 2.0).max(0.0)
 }
 
 fn comparison(ui: &mut egui::Ui, images: &ComparisonImages, unified: bool, height: f32) {
@@ -70,8 +100,9 @@ fn comparison(ui: &mut egui::Ui, images: &ComparisonImages, unified: bool, heigh
     }
 }
 
+/// One caption and its picture, centered in the column.
 fn item(ui: &mut egui::Ui, role: Option<&str>, content: &ImageContent, height: f32) {
-    match content {
+    ui.vertical_centered(|ui| match content {
         ImageContent::Loaded(image) => {
             let caption = join_caption(role, &facts(image));
             ui.label(&caption);
@@ -81,7 +112,7 @@ fn item(ui: &mut egui::Ui, role: Option<&str>, content: &ImageContent, height: f
             let text = join_caption(role, message);
             ui.colored_label(ui.visuals().warn_fg_color, text);
         }
-    }
+    });
 }
 
 fn join_caption(role: Option<&str>, rest: &str) -> String {

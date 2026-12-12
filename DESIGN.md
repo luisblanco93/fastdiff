@@ -252,7 +252,7 @@ Compact and utilitarian: small, unadorned, every state legible.
 - **Fold row:** an expandable stand-in for hidden context.
 
 ### Image view
-- **Layout:** a caption above each picture (`Before · 120 × 80 · 3.4 KB`, or `120 × 80 · 3.4 KB` for a lone file). Side by side makes two columns, Unified and a narrow window stack them, and a tall view scrolls vertically.
+- **Layout:** pictures, captions, and comparison headings are centered in their column, and a lone file is also centered vertically. A caption sits above each picture (`Before · 120 × 80 · 3.4 KB`, or `120 × 80 · 3.4 KB` for a lone file). Side by side makes two columns, Unified and a narrow window stack them, and a tall view scrolls vertically.
 - **Picture:** shrunk to fit its column and the panel, never enlarged, over an 8px checkerboard of two neutral grays derived from the panel color. Each picture carries its caption as its accessible label.
 - **Failure:** a warning-colored message in place of one picture; the other side still draws.
 
