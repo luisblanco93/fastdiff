@@ -3,13 +3,15 @@
 
 ## Platform
 
-Native desktop: Windows x64 and Linux x64, including WSL2 workflows.
+web
 
-fastdiff uses a shared Rust egui/eframe interface. It is not a web or mobile app. Preserve the actual supported platforms rather than applying web or mobile guidance.
+fastdiff is a native desktop app written in Rust with egui/eframe, for Windows x64, Linux x64, and macOS (Apple Silicon). It is not a web or mobile app: there is no HTML, CSS, DOM, or browser. `web` is only the closest value Impeccable accepts; it has none for desktop, and the others load iOS or Android guidance.
+
+Apply design guidance to the Rust code in `crates/fastdiff-gui`, and check the result in the running app, not with browser or CSS tools. Preserve the actual supported platforms rather than applying web or mobile guidance.
 
 ## Users
 
-Developers reviewing Git changes and text files on Windows or Linux, often while working with a coding agent. Users need to understand changes quickly and navigate large codebases without losing their place.
+Developers reviewing Git changes and text files on Windows, Linux, or macOS, often while working with a coding agent. Users need to understand changes quickly and navigate large codebases without losing their place.
 
 ## Product Purpose
 
