@@ -40,6 +40,11 @@ impl OpenRequest {
                 "--file requires a repository target".into(),
             ));
         }
+        if self.view == View::PullRequest && self.pull_request.is_none() {
+            return Err(Error::InvalidArgument(
+                "The pull request view requires a pull request".into(),
+            ));
+        }
         if let Some(pull_request) = &self.pull_request {
             pull_request
                 .validate()

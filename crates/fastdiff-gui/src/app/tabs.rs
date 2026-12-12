@@ -4,6 +4,8 @@ use super::{Fastdiff, ReviewTab, theme_menu};
 use fastdiff_cli::OpenTarget;
 
 const TAB_ROW_HEIGHT: f32 = 32.0;
+/// The + button after the tabs.
+const PLUS_BUTTON_WIDTH: f32 = 24.0;
 /// Thickness of the tab strip's scroll bar. It sits in its own band under the tabs.
 pub(super) const TAB_SCROLL_BAR_WIDTH: f32 = 4.0;
 /// Space between the tabs and the scroll bar.
@@ -179,7 +181,6 @@ impl Fastdiff {
             .collect();
         let suffixes = tab_suffixes(&keys.iter().map(String::as_str).collect::<Vec<_>>());
         let mut close = None;
-        let mut plus = None;
         let popover_open = self.open_pull_request.is_open();
         let mut drag = StripDrag::default();
         let slide_id = ui.id().with("tab-slide-until");
@@ -202,7 +203,9 @@ impl Fastdiff {
             .unwrap_or(0.0);
         let gap = ui.spacing().item_spacing.x;
         let split = (row.max.x - controls_width).max(row.min.x);
-        let tabs_rect = row.with_max_x((split - gap).max(row.min.x));
+        // The + stays outside the scroll area, so it is always visible and its popover has a
+        // real anchor; the tabs scroll in the room it leaves.
+        let tabs_rect = row.with_max_x((split - gap - PLUS_BUTTON_WIDTH).max(row.min.x));
         let mut tabs_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(tabs_rect)
@@ -259,19 +262,27 @@ impl Fastdiff {
                                 .inner;
                             drag.record(index, &handle);
                         }
-                        plus = Some(Self::open_pull_request_button(ui, popover_open));
                         if drag.dragged.is_some() {
                             scroll_strip_at_edge(ui);
                         }
                     },
                 );
             });
-        if let Some(plus) = plus {
-            if plus.clicked() {
-                self.open_pull_request.toggle();
-            }
-            self.show_open_popover(ui.ctx(), plus.rect);
+        // Right after the last visible tab, or at the end of the strip when the tabs overflow.
+        let plus_x = tabs_rect.min.x + strip.content_size.x.min(strip.inner_rect.width());
+        let mut plus_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_size(
+                    egui::pos2(plus_x, row.min.y),
+                    egui::vec2(PLUS_BUTTON_WIDTH, TAB_ROW_HEIGHT),
+                ))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let plus = Self::open_pull_request_button(&mut plus_ui, popover_open);
+        if plus.clicked() {
+            self.open_pull_request.toggle();
         }
+        self.show_open_popover(ui.ctx(), plus.rect);
         let overflows = strip.content_size.x > strip.inner_rect.width() + 0.5;
         let overflow_changed = overflows != overflowing;
         if overflow_changed {
@@ -411,7 +422,8 @@ impl Fastdiff {
     }
 
     fn open_pull_request_button(ui: &mut egui::Ui, open: bool) -> egui::Response {
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(PLUS_BUTTON_WIDTH, 24.0), egui::Sense::click());
         let response = response.on_hover_text("Open a pull request");
         response.widget_info(|| {
             egui::WidgetInfo::labeled(

@@ -23,6 +23,18 @@ struct Popover {
     focus: bool,
 }
 
+/// Whether `id` is a text field: typing there must not trigger shortcuts or open a pasted link.
+fn is_text_field(id: egui::Id) -> bool {
+    [FIELD_ID, "filename-filter", "diff-search"]
+        .iter()
+        .any(|name| id == egui::Id::new(*name))
+}
+
+/// Whether a text field has keyboard focus.
+pub(super) fn text_field_focused(context: &egui::Context) -> bool {
+    context.memory(|memory| memory.focused().is_some_and(is_text_field))
+}
+
 impl Entry {
     pub(super) fn is_open(&self) -> bool {
         self.popover.is_some()
@@ -71,13 +83,17 @@ fn pasted_link(text: &str) -> Option<PullRequestSpec> {
 }
 
 /// The request that opens `spec` in the repository the tab shows, or `None` when the tab has no
-/// repository. It keeps the tab's WSL target; theme options are left to the window.
+/// repository. It keeps the tab's WSL target; theme options are left to the window. A repository
+/// tab keeps the path it was opened with, so reopening finds the same tab; a document tab uses
+/// the root of the repository its file belongs to.
 fn request_for(tab: &ReviewTab, spec: PullRequestSpec) -> Option<OpenRequest> {
     if !tab.has_repository {
         return None;
     }
     let mut request = tab.request.clone();
-    request.repository = tab.root.clone();
+    if request.target == OpenTarget::Document {
+        request.repository = tab.root.clone();
+    }
     request.target = OpenTarget::Repository;
     request.file = None;
     request.view = View::All;
@@ -98,38 +114,13 @@ impl Fastdiff {
             .get(self.selected_tab)
             .filter(|tab| tab.has_repository)
             .map(|tab| tab_name(&tab.root).to_owned());
-        let field_id = egui::Id::new(FIELD_ID);
         let mut submitted = false;
         let area = egui::Area::new(egui::Id::new("open-pull-request"))
             .order(egui::Order::Foreground)
             .fixed_pos(anchor.left_bottom() + egui::vec2(0.0, 4.0))
             .show(context, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(POPOVER_WIDTH);
-                    ui.label(RichText::new("Open a pull request").strong());
-                    let field = ui.add_enabled(
-                        repository.is_some(),
-                        egui::TextEdit::singleline(&mut popover.text)
-                            .id(field_id)
-                            .hint_text("Paste a pull request link or number")
-                            .desired_width(f32::INFINITY),
-                    );
-                    if std::mem::take(&mut popover.focus) {
-                        field.request_focus();
-                    }
-                    if field.changed() {
-                        popover.error = None;
-                    }
-                    submitted =
-                        field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-                    if let Some(error) = &popover.error {
-                        ui.colored_label(ui.visuals().error_fg_color, error);
-                    }
-                    let hint = match &repository {
-                        Some(name) => format!("Fetches into {name} \u{b7} Enter"),
-                        None => "Open a repository first".into(),
-                    };
-                    ui.label(RichText::new(hint).small().weak());
+                    submitted = popover_contents(ui, popover, repository.as_deref());
                 });
             });
         let outside = context.input(|input| {
@@ -152,7 +143,11 @@ impl Fastdiff {
             return;
         };
         match parse_input(&popover.text) {
-            Err(message) => popover.error = Some(message),
+            Err(message) => {
+                popover.error = Some(message);
+                // Enter ends editing in a single-line field; keep the cursor there.
+                popover.focus = true;
+            }
             Ok(spec) => {
                 let request = self
                     .tabs
@@ -168,34 +163,68 @@ impl Fastdiff {
 
     /// Pasting a pull request link outside a text field opens it.
     pub(super) fn open_pasted_pull_request(&mut self, context: &egui::Context) {
-        let in_text_field = context.memory(|memory| {
-            memory.focused().is_some_and(|id| {
-                [FIELD_ID, "filename-filter", "diff-search"]
-                    .iter()
-                    .any(|name| id == egui::Id::new(*name))
-            })
-        });
-        if in_text_field {
-            return;
-        }
-        let spec = context.input_mut(|input| {
-            let index = input.events.iter().position(
-                |event| matches!(event, Event::Paste(text) if pasted_link(text).is_some()),
-            )?;
-            match input.events.remove(index) {
-                Event::Paste(text) => pasted_link(&text),
-                _ => None,
-            }
-        });
-        let request = spec.and_then(|spec| {
-            self.tabs
-                .get(self.selected_tab)
-                .and_then(|tab| request_for(tab, spec))
-        });
+        let focused = context.memory(|memory| memory.focused());
+        let shift = context.input(|input| input.modifiers.shift);
+        let tab = self.tabs.get(self.selected_tab);
+        let request =
+            context.input_mut(|input| take_pasted_request(focused, shift, &mut input.events, tab));
         if request.is_some() {
             self.open_pull_request.pending = request;
         }
     }
+}
+
+/// The popover's rows; returns whether Enter was pressed in the field.
+fn popover_contents(ui: &mut egui::Ui, popover: &mut Popover, repository: Option<&str>) -> bool {
+    ui.set_width(POPOVER_WIDTH);
+    ui.label(RichText::new("Open a pull request").strong());
+    let field = ui.add_enabled(
+        repository.is_some(),
+        egui::TextEdit::singleline(&mut popover.text)
+            .id(egui::Id::new(FIELD_ID))
+            .hint_text("Paste a pull request link or number")
+            .desired_width(f32::INFINITY),
+    );
+    if std::mem::take(&mut popover.focus) {
+        field.request_focus();
+    }
+    if field.changed() {
+        popover.error = None;
+    }
+    let submitted = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+    if let Some(error) = &popover.error {
+        ui.colored_label(ui.visuals().error_fg_color, error);
+    }
+    let hint = match repository {
+        Some(name) => format!("Fetches into {name} \u{b7} Enter"),
+        None => "Open a repository first".into(),
+    };
+    ui.label(RichText::new(hint).small().weak());
+    submitted
+}
+
+/// Takes the first pasted pull request link out of `events` and returns the request that opens
+/// it. Nothing is taken while a text field has focus (the text belongs to it), while Shift is
+/// held (Ctrl+Shift+V is the Markdown toggle), or when the tab has no repository to fetch into.
+fn take_pasted_request(
+    focused: Option<egui::Id>,
+    shift: bool,
+    events: &mut Vec<Event>,
+    tab: Option<&ReviewTab>,
+) -> Option<OpenRequest> {
+    if shift || focused.is_some_and(is_text_field) {
+        return None;
+    }
+    let (index, spec) = events
+        .iter()
+        .enumerate()
+        .find_map(|(index, event)| match event {
+            Event::Paste(text) => pasted_link(text).map(|spec| (index, spec)),
+            _ => None,
+        })?;
+    let request = request_for(tab?, spec)?;
+    events.remove(index);
+    Some(request)
 }
 
 #[cfg(test)]
@@ -220,5 +249,55 @@ mod tests {
         ] {
             assert_eq!(pr(text), None, "{text:?}");
         }
+
+        // The request keeps the tab's path and WSL target; a document uses its repository root.
+        let spec = || PullRequestSpec {
+            repository: None,
+            number: 5,
+        };
+        let mut tab = crate::app::tests::fixture();
+        tab.request.repository = "/repo/sub".into();
+        tab.root = "/repo".into();
+        tab.request.wsl = Some(fastdiff_cli::WslTarget {
+            distribution: "Ubuntu".into(),
+            user: "luis".into(),
+            helper: "/usr/bin/fastdiff".into(),
+        });
+        let request = request_for(&tab, spec()).unwrap();
+        assert_eq!(request.repository, "/repo/sub");
+        assert_eq!(request.wsl, tab.request.wsl);
+        assert_eq!(request.pull_request, Some(spec()));
+        assert!(request.file.is_none() && request.view == View::All);
+        tab.request.target = OpenTarget::Document;
+        tab.request.repository = "/repo/sub/main.rs".into();
+        let request = request_for(&tab, spec()).unwrap();
+        assert_eq!(request.repository, "/repo");
+        assert_eq!(request.target, OpenTarget::Repository);
+        tab.has_repository = false;
+        assert!(request_for(&tab, spec()).is_none());
+
+        // A pasted link opens only outside text fields, without Shift, in a repository tab.
+        tab.has_repository = true;
+        let link = || Event::Paste("https://github.com/octo/repo/pull/5".into());
+        let take = |focused: Option<egui::Id>, shift, tab: Option<&ReviewTab>| {
+            let mut events = vec![Event::Paste("plain".into()), link()];
+            let request = take_pasted_request(focused, shift, &mut events, tab);
+            (request.is_some(), events.len())
+        };
+        assert_eq!(take(None, false, Some(&tab)), (true, 1));
+        assert_eq!(
+            take(Some(egui::Id::new("a button")), false, Some(&tab)),
+            (true, 1)
+        );
+        for field in [FIELD_ID, "filename-filter", "diff-search"] {
+            assert_eq!(
+                take(Some(egui::Id::new(field)), false, Some(&tab)),
+                (false, 2)
+            );
+        }
+        assert_eq!(take(None, true, Some(&tab)), (false, 2));
+        assert_eq!(take(None, false, None), (false, 2));
+        tab.has_repository = false;
+        assert_eq!(take(None, false, Some(&tab)), (false, 2));
     }
 }

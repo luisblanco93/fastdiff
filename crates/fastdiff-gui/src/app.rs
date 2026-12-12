@@ -192,7 +192,7 @@ impl ReviewTab {
 
     fn refresh(&mut self) {
         if self.worker.as_ref().is_some_and(Worker::is_finished) {
-            // A pull request tab always shows the Unpushed view; its request keeps the default.
+            // A pull request tab always shows the pull request view; its request keeps the default.
             if !self.is_pull_request() {
                 self.request.view = self.view;
             }
@@ -1097,8 +1097,14 @@ impl Fastdiff {
             } else if tab.error.is_none() {
                 ui.centered_and_justified(|ui| {
                     ui.vertical_centered(|ui| {
-                        ui.label("No changes in this view");
-                        ui.label(if tab.view == View::All {
+                        ui.label(if tab.is_pull_request() {
+                            "No changes in this pull request"
+                        } else {
+                            "No changes in this view"
+                        });
+                        ui.label(if tab.is_pull_request() {
+                            "Refresh (F5) to fetch it again."
+                        } else if tab.view == View::All {
                             "Check that this is the right repository, or refresh (F5)."
                         } else {
                             "Try All to see other changes, or refresh (F5)."

@@ -1,6 +1,6 @@
 //! What a pull request tab shows: its name in the tab strip, the toolbar button, the header above
 //! the changes, and the status bar entry.
-use super::{ReviewTab, tabs::focus_ring};
+use super::ReviewTab;
 use crate::sidebar::pull_request_icon;
 use egui::{Align, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2, vec2};
 use fastdiff_core::{PullRequestInfo, PullRequestSpec};
@@ -52,7 +52,8 @@ pub(super) fn toolbar_button(tab: &ReviewTab, ui: &mut Ui) {
         BUTTON_PADDING * 2.0 + GLYPH_SIZE + 5.0 + galley.size().x,
         ui.spacing().interact_size.y.min(18.0),
     );
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    // A label, not a button: it shows which pull request this is and does nothing.
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter()
         .rect_filled(rect, 2.0, ui.visuals().selection.bg_fill);
     let glyph = Rect::from_center_size(
@@ -71,7 +72,6 @@ pub(super) fn toolbar_button(tab: &ReviewTab, ui: &mut Ui) {
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, true, &text)
     });
-    focus_ring(ui, &response);
     response.on_hover_text(format!("Pull request #{number}"));
 }
 

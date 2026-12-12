@@ -126,11 +126,7 @@ impl Fastdiff {
         if consume(context, Modifiers::NONE, Key::F5) {
             tab.refresh();
         }
-        let text_focus = context.memory(|memory| {
-            memory.focused().is_some_and(|id| {
-                id == egui::Id::new("filename-filter") || id == egui::Id::new("diff-search")
-            })
-        });
+        let text_focus = super::open_pull_request::text_field_focused(context);
         if !text_focus {
             for (key, view) in [
                 (Key::Num1, View::All),

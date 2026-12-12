@@ -279,4 +279,8 @@ fn pull_request_is_opened_by_number_or_link_and_rejects_conflicting_options() {
     forged["file"] = serde_json::json!([97, 46, 114, 115]);
     let forged: OpenRequest = serde_json::from_value(forged).unwrap();
     assert!(forged.validate().is_err());
+    let mut orphan = serde_json::to_value(open(&[])).unwrap();
+    orphan["view"] = serde_json::json!("pullrequest");
+    let orphan: OpenRequest = serde_json::from_value(orphan).unwrap();
+    assert!(orphan.validate().is_err());
 }
