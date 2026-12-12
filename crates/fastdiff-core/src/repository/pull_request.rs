@@ -394,15 +394,7 @@ impl Repository {
         let mut command = git_command(&self.root);
         command.args(["remote", "-v"]);
         let bytes = checked(run(command, SMALL_OUTPUT_LIMIT, cancel)?)?;
-        let text = String::from_utf8_lossy(&bytes);
-        Ok(text
-            .lines()
-            .filter_map(|line| {
-                let (name, rest) = line.split_once('\t')?;
-                let url = rest.strip_suffix(" (fetch)")?;
-                (!name.starts_with('-')).then(|| (name.to_owned(), url.to_owned()))
-            })
-            .collect())
+        Ok(parse_remote_urls(&String::from_utf8_lossy(&bytes)))
     }
 
     /// Details are optional: a missing or unauthenticated `gh` never fails the open.
@@ -481,6 +473,18 @@ impl Repository {
             )))
         }
     }
+}
+
+/// The fetch URL of each remote in `git remote -v` output. A partial clone appends its filter,
+/// as in `origin\thttps://example.test/r.git (fetch) [blob:none]`.
+fn parse_remote_urls(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (name, rest) = line.split_once('\t')?;
+            let (url, _) = rest.split_once(" (fetch)")?;
+            (!name.starts_with('-')).then(|| (name.to_owned(), url.to_owned()))
+        })
+        .collect()
 }
 
 fn parse_gh_details(json: &[u8], number: u64) -> Option<GhPullRequest> {
@@ -640,6 +644,17 @@ mod tests {
         ] {
             assert_eq!(slug(url), None, "{url}");
         }
+
+        let listing = "origin\thttps://github.com/o/r.git (fetch) [blob:none]\n\
+            origin\thttps://github.com/o/r.git (push)\n\
+            up stream\tgit@github.com:o/r.git (fetch)\n";
+        assert_eq!(
+            parse_remote_urls(listing),
+            [
+                ("origin".to_owned(), "https://github.com/o/r.git".to_owned()),
+                ("up stream".to_owned(), "git@github.com:o/r.git".to_owned()),
+            ]
+        );
 
         let json = br#"{"number":7,"title":"Fix it","author":{"login":"octo","is_bot":false},
             "state":"OPEN","isDraft":true,"baseRefName":"main","headRefName":"fix","url":"https://example.test"}"#;
