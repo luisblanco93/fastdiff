@@ -18,6 +18,7 @@ pulldown-cmark = { version = "=0.13.6", default-features = false }
 serde_json.workspace = true
 notify = "=8.2.0"
 unicode-width = { version = "=0.2.2", default-features = false }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "=0.2.190"

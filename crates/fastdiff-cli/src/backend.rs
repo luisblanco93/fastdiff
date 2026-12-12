@@ -2,9 +2,10 @@ use crate::{
     Error, HelperRequest, HelperResponse, OpenRequest, OpenTarget, PROTOCOL_VERSION,
     RequestEnvelope, ResponseEnvelope, Result, WslTarget, read_frame, write_frame,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use fastdiff_core::{
-    CancelToken, DiffDocument, FileChange, GitPath, PullRequestSpec, PullRequestStatus, ReflogList,
-    ReflogRequest, Repository, TextDocument, View,
+    CancelToken, DiffDocument, FileChange, GitPath, ImageSource, PullRequestSpec,
+    PullRequestStatus, ReflogList, ReflogRequest, Repository, TextDocument, View,
 };
 use std::{
     io::Write,
@@ -21,6 +22,13 @@ use std::{
 
 /// A pull request fetch crosses the network, so it may take longer than local Git work.
 const PULL_REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// The bytes of one image. `path` is the canonical path, set only for a `File` source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageData {
+    pub path: Option<String>,
+    pub bytes: Vec<u8>,
+}
 
 /// Git and filesystem operations always execute on the repository's operating system.
 pub enum Backend {
@@ -178,6 +186,51 @@ impl Backend {
             Self::Document {
                 repository: None, ..
             } => Err(Error::Backend(
+                "Document is outside a Git repository".into(),
+            )),
+        }
+    }
+    /// Read one picture where the repository lives. A `File` source needs no repository.
+    pub fn image(&self, source: &ImageSource, cancel: &CancelToken) -> Result<ImageData> {
+        let backend_error = |error: fastdiff_core::Error| Error::Backend(error.to_string());
+        match (self, source) {
+            (Self::Wsl(client), source) => client.image(source, cancel),
+            (_, ImageSource::File { path }) => {
+                if path.is_empty() || path.contains('\0') {
+                    return Err(Error::InvalidArgument(
+                        "Image path must be nonempty and contain no NUL".into(),
+                    ));
+                }
+                let path = if Path::new(path).is_absolute() {
+                    std::path::PathBuf::from(path)
+                } else {
+                    Path::new(self.root()).join(path)
+                };
+                let file = fastdiff_core::read_image_file(path, cancel).map_err(backend_error)?;
+                Ok(ImageData {
+                    path: Some(file.path),
+                    bytes: file.bytes,
+                })
+            }
+            (
+                Self::Local { repository, .. }
+                | Self::Document {
+                    repository: Some(repository),
+                    ..
+                },
+                source,
+            ) => Ok(ImageData {
+                path: None,
+                bytes: repository
+                    .image_bytes(source, cancel)
+                    .map_err(backend_error)?,
+            }),
+            (
+                Self::Document {
+                    repository: None, ..
+                },
+                _,
+            ) => Err(Error::Backend(
                 "Document is outside a Git repository".into(),
             )),
         }
@@ -528,6 +581,21 @@ impl HelperClient {
         };
         match self.request(request, cancel)? {
             HelperResponse::Document { document } => Ok(document),
+            response => Err(self.unexpected(response)),
+        }
+    }
+    pub fn image(&self, source: &ImageSource, cancel: &CancelToken) -> Result<ImageData> {
+        let request = HelperRequest::Image {
+            source: source.clone(),
+        };
+        match self.request(request, cancel)? {
+            HelperResponse::Image { data, path } => {
+                // The helper is a trust boundary: undecodable data is a protocol failure.
+                let bytes = STANDARD
+                    .decode(data)
+                    .map_err(|_| Error::Protocol("Helper sent invalid image data".into()))?;
+                Ok(ImageData { path, bytes })
+            }
             response => Err(self.unexpected(response)),
         }
     }
@@ -917,6 +985,38 @@ mod tests {
         assert!(client.child.try_wait().unwrap().is_some());
         assert!(client.reader_stop.load(Ordering::Acquire));
         assert!(client.send(HelperRequest::Hello).is_err());
+    }
+
+    #[test]
+    fn image_responses_are_decoded_and_invalid_data_is_a_protocol_error() {
+        let (client, sender) = process();
+        let helper = HelperClient {
+            has_repository: true,
+            root: "/repo".into(),
+            inner: Mutex::new(client),
+        };
+        let source = ImageSource::File {
+            path: "a.png".into(),
+        };
+        let image = |data: &str, path: Option<&str>| HelperResponse::Image {
+            data: data.into(),
+            path: path.map(Into::into),
+        };
+        sender
+            .send(response(1, image("AAEC", Some("/a.png"))))
+            .unwrap();
+        let data = helper.image(&source, &CancelToken::default()).unwrap();
+        assert_eq!(
+            (data.bytes, data.path.as_deref()),
+            (vec![0, 1, 2], Some("/a.png"))
+        );
+        sender
+            .send(response(2, image("not base64!", None)))
+            .unwrap();
+        assert!(matches!(
+            helper.image(&source, &CancelToken::default()),
+            Err(Error::Protocol(_))
+        ));
     }
 
     #[test]

@@ -1889,3 +1889,168 @@ fn pull_request_failures_are_notices_or_clear_errors() {
     };
     assert!(message.contains("origin"));
 }
+
+fn picture(fill: u8, length: usize) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0".to_vec();
+    bytes.resize(length, fill);
+    bytes
+}
+
+fn bytes_of(
+    repository: &Repository,
+    source: &Option<fastdiff_core::ImageSource>,
+) -> fastdiff_core::Result<Vec<u8>> {
+    repository.image_bytes(source.as_ref().unwrap(), &CancelToken::default())
+}
+
+fn image_sides(comparison: &fastdiff_core::Comparison) -> &fastdiff_core::ImageSides {
+    comparison.images.as_ref().expect("image sides")
+}
+
+#[test]
+fn image_comparisons_name_both_sides_and_read_them_back_within_limits() {
+    use fastdiff_core::ImageSource::{Blob, Worktree};
+    let dir = repo();
+    let (v1, v2, v3) = (picture(1, 64), picture(2, 80), picture(3, 96));
+    fs::write(dir.path().join("logo.png"), &v1).unwrap();
+    fs::write(dir.path().join("gone.PNG"), &v1).unwrap();
+    write(dir.path(), "text.png", "one\n");
+    commit(dir.path());
+    upstream(dir.path());
+    fs::write(dir.path().join("logo.png"), &v2).unwrap();
+    commit(dir.path());
+    fs::write(dir.path().join("logo.png"), &v3).unwrap();
+    git(dir.path(), &["add", "logo.png"]);
+    fs::write(dir.path().join("logo.png"), &v1).unwrap();
+    fs::write(dir.path().join("new.png"), &v1).unwrap();
+    fs::remove_file(dir.path().join("gone.PNG")).unwrap();
+    write(dir.path(), "text.png", "two\n");
+    let repository = Repository::discover(dir.path()).unwrap();
+    let cancel = CancelToken::default();
+    let files = repository.status(View::All, &cancel).unwrap();
+    let find = |name: &str| files.iter().find(|f| f.path.display() == name).unwrap();
+
+    // All shows every comparison of one file with its own sides, and the bytes round-trip.
+    let all = repository
+        .diff(find("logo.png"), View::All, &cancel)
+        .unwrap();
+    let labels: Vec<_> = all.comparisons.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["Unpushed", "Staged", "Unstaged"]);
+    let [unpushed, staged, unstaged] = [0, 1, 2].map(|i| image_sides(&all.comparisons[i]));
+    assert!(matches!(unpushed.after, Some(Blob { .. })));
+    assert_eq!(bytes_of(&repository, &unpushed.before).unwrap(), v1);
+    assert_eq!(bytes_of(&repository, &unpushed.after).unwrap(), v2);
+    assert_eq!(bytes_of(&repository, &staged.before).unwrap(), v2);
+    assert_eq!(bytes_of(&repository, &staged.after).unwrap(), v3);
+    assert_eq!(bytes_of(&repository, &unstaged.before).unwrap(), v3);
+    assert!(matches!(unstaged.after, Some(Worktree { .. })));
+    assert_eq!(bytes_of(&repository, &unstaged.after).unwrap(), v1);
+    for view in [View::Staged, View::Unstaged, View::Unpushed] {
+        let one = repository.diff(find("logo.png"), view, &cancel).unwrap();
+        assert!(
+            one.comparisons.iter().all(|c| c.images.is_some()),
+            "{view:?}"
+        );
+    }
+
+    // Untracked has only an After; a deleted file has only a Before.
+    let added = repository
+        .diff(find("new.png"), View::All, &cancel)
+        .unwrap();
+    let sides = image_sides(&added.comparisons[0]);
+    assert!(sides.before.is_none());
+    assert_eq!(bytes_of(&repository, &sides.after).unwrap(), v1);
+    let removed = repository
+        .diff(find("gone.PNG"), View::All, &cancel)
+        .unwrap();
+    let sides = image_sides(&removed.comparisons[0]);
+    assert!(sides.after.is_none());
+    assert_eq!(bytes_of(&repository, &sides.before).unwrap(), v1);
+
+    // A text file with an image name keeps its text diff.
+    let text = repository
+        .diff(find("text.png"), View::All, &cancel)
+        .unwrap();
+    assert!(text.comparisons[0].images.is_none());
+    assert!(!text.comparisons[0].rows.is_empty());
+
+    // Boundary: abbreviated or revision-like IDs and escaping or linked paths are refused.
+    for id in ["abc1234", "HEAD", "HEAD:logo.png", &"z".repeat(40)] {
+        let source = fastdiff_core::ImageSource::Blob { id: id.into() };
+        assert!(repository.image_bytes(&source, &cancel).is_err(), "{id}");
+    }
+    for path in ["../outside.png", "/etc/passwd", "a/../../b.png"] {
+        let source = Worktree {
+            path: GitPath(path.as_bytes().to_vec()),
+        };
+        assert!(repository.image_bytes(&source, &cancel).is_err(), "{path}");
+    }
+    #[cfg(unix)]
+    {
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret.png"), &v1).unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("secret.png"),
+            dir.path().join("link.png"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("external")).unwrap();
+        for path in ["link.png", "external/secret.png"] {
+            let source = Worktree {
+                path: GitPath(path.as_bytes().to_vec()),
+            };
+            assert!(repository.image_bytes(&source, &cancel).is_err(), "{path}");
+        }
+    }
+
+    // A picture over 10 MiB reports its own side and leaves the other one readable.
+    git(dir.path(), &["add", "-A"]);
+    commit(dir.path());
+    fs::write(
+        dir.path().join("logo.png"),
+        picture(9, 10 * 1024 * 1024 + 1),
+    )
+    .unwrap();
+    let large = repository
+        .diff(find("logo.png"), View::Unstaged, &cancel)
+        .unwrap();
+    let sides = image_sides(&large.comparisons[0]);
+    assert!(bytes_of(&repository, &sides.before).is_ok());
+    let error = bytes_of(&repository, &sides.after).unwrap_err().to_string();
+    assert!(error.contains("10 MiB"), "{error}");
+    fs::write(dir.path().join("logo.png"), picture(9, 10 * 1024 * 1024)).unwrap();
+    assert_eq!(
+        bytes_of(&repository, &sides.after).unwrap().len(),
+        10 * 1024 * 1024
+    );
+}
+
+#[test]
+fn pull_request_pictures_show_both_sides() {
+    let (dir, _bare) = pull_request_fixture();
+    let root = dir.path();
+    let (v1, v2) = (picture(1, 64), picture(2, 80));
+    git(root, &["checkout", "main"]);
+    fs::write(root.join("logo.png"), &v1).unwrap();
+    commit(root);
+    git(root, &["push", "origin", "main"]);
+    git(root, &["checkout", "-b", "picture"]);
+    fs::write(root.join("logo.png"), &v2).unwrap();
+    commit(root);
+    git(root, &["push", "origin", "picture:refs/pull/7/head"]);
+    git(root, &["checkout", "main"]);
+    let repository = Repository::discover(root).unwrap();
+    let cancel = CancelToken::default();
+    let spec = PullRequestSpec {
+        repository: None,
+        number: 7,
+    };
+    let status = repository.pull_request(&spec, &cancel).unwrap();
+    assert_eq!(status.files.len(), 1);
+    let document = repository
+        .diff(&status.files[0], View::PullRequest, &cancel)
+        .unwrap();
+    let sides = image_sides(&document.comparisons[0]);
+    assert_eq!(bytes_of(&repository, &sides.before).unwrap(), v1);
+    assert_eq!(bytes_of(&repository, &sides.after).unwrap(), v2);
+}

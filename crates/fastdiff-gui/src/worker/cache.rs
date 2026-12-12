@@ -87,7 +87,11 @@ impl PreparedCache {
         document: Arc<PreparedDocument>,
         token: &CancelToken,
     ) -> Option<Entry> {
-        if token.is_cancelled() || self.entry_limit == 0 || document.is_document {
+        if token.is_cancelled()
+            || self.entry_limit == 0
+            || document.is_document
+            || document.has_images()
+        {
             return None;
         }
         let file = file.clone();

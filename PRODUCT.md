@@ -36,7 +36,7 @@ The collapsible HEAD Reflog shows local events independently of the selected dif
 - Side-by-side and unified diffs, collapsible context, repository tabs, and searchable full-file viewing.
 - Source selection and copying, complete long-line horizontal scrolling, and adjustable font size.
 - Review is read-only: no editing, staging, reverting, checkpoints, chat connections, or review approvals. Git cannot attribute changes to a particular agent.
-- Binary files, conflicts, unsupported encodings, and oversized content receive explanatory states. Automatic loading is bounded at 10 MiB per file and 100,000 rows or document lines.
+- Image files (PNG, JPEG, GIF, WebP, BMP, ICO) show as pictures, opened on their own or as Before and After for a changed image. Other binary files, conflicts, unsupported encodings, and oversized content receive explanatory states. Automatic loading is bounded at 10 MiB per file and 100,000 rows or document lines; pictures are also bounded at 64 megapixels.
 - App installation, updates, and uninstall manage the app and terminal command. The coding host separately manages the canonical repository skill.
 - Launcher, GUI, and helper binaries must be compatible and paired.
 

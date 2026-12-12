@@ -45,7 +45,7 @@ fn repository_viewer(path: &str) -> Fastdiff {
     app
 }
 
-/// Stands in for the worker's document event after Full file was requested.
+/// Stands in for the worker's document event after the file itself was requested.
 fn inject_document(harness: &mut Harness<'static, Fastdiff>, path: &str, text: &str) {
     let tab = &mut harness.state_mut().tabs[0];
     tab.presentation = Some(DiffPresentation::new(document(path, text), false));
@@ -241,16 +241,6 @@ fn a_local_link_opens_its_file_in_a_document_tab_once() {
 }
 
 #[test]
-fn selected_markdown_file_in_git_diff_offers_rendered_but_other_files_do_not() {
-    let harness = harness(repository_viewer("docs/README.md"));
-    assert!(harness.query_by_label("Preview").is_some());
-    assert!(harness.query_by_label("Source").is_none());
-    assert!(harness.query_by_label("Unified").is_some());
-    let harness = self::harness(repository_viewer("src/main.rs"));
-    assert!(harness.query_by_label("Preview").is_none());
-}
-
-#[test]
 fn rendered_button_opens_the_working_tree_file_rendered() {
     let mut harness = harness(repository_viewer("docs/README.md"));
     harness.get_by_label("Preview").click();
@@ -265,7 +255,7 @@ fn rendered_button_opens_the_working_tree_file_rendered() {
 }
 
 #[test]
-fn rendered_button_is_disabled_when_full_file_is_unavailable() {
+fn rendered_button_is_disabled_when_the_file_is_unavailable() {
     let mut app = repository_viewer("docs/README.md");
     app.tabs[0].full_available = false;
     let mut harness = harness(app);
@@ -280,9 +270,9 @@ fn rendered_button_is_disabled_when_full_file_is_unavailable() {
 }
 
 #[test]
-fn plain_full_file_of_a_markdown_file_opens_source() {
+fn source_of_a_markdown_file_opens_the_raw_text() {
     let mut harness = harness(repository_viewer("docs/README.md"));
-    harness.get_by_label("Full file").click();
+    harness.get_by_label("Source").click();
     harness.run_steps(3);
     assert!(harness.state().tabs[0].document_mode);
     assert!(harness.state().tabs[0].markdown.is_source());
@@ -507,6 +497,8 @@ fn pull_request_markdown_has_one_preview_toggle_that_is_disabled_for_deleted_fil
         change("gone.md", "D"),
         change("main.rs", "M"),
     ]);
+    let model = Arc::new(crate::sidebar::TreeModel::new(&app.tabs[0].files));
+    app.tabs[0].tree.update(model);
     let mut harness = harness(app);
     let preview = || (egui::accesskit::Role::Button, "Preview");
     assert!(
@@ -519,10 +511,9 @@ fn pull_request_markdown_has_one_preview_toggle_that_is_disabled_for_deleted_fil
     harness.run_steps(3);
     assert!(harness.state().tabs[0].document_mode);
     inject_document(&mut harness, "/repo/README.md", "# Title\n\nbody");
-    // One toggle: no Source button, and Full file / Git Diff stay out of a pull request tab.
+    // One toggle: no Source button, because the working tree is not the pull request.
     assert!(harness.query_by_label("Title").is_some());
     assert!(harness.query_by_label("Source").is_none());
-    assert!(harness.query_by_label("Full file").is_none());
     harness.key_press_modifiers(CTRL_SHIFT, egui::Key::V);
     harness.run_steps(3);
     assert!(!harness.state().tabs[0].document_mode);
@@ -534,6 +525,19 @@ fn pull_request_markdown_has_one_preview_toggle_that_is_disabled_for_deleted_fil
     harness.key_press_modifiers(CTRL_SHIFT, egui::Key::V);
     harness.run_steps(3);
     assert!(harness.state().tabs[0].document_mode && !harness.state().tabs[0].markdown.is_source());
+
+    // The changes stay in sight, and the layout buttons return to the diff without a new fetch.
+    for (label, unified) in [("Unified", true), ("Side by side", false)] {
+        assert!(harness.query_by_label("main.rs").is_some());
+        harness.get_by_label(label).click();
+        harness.run_steps(3);
+        assert!(!harness.state().tabs[0].document_mode, "{label}");
+        assert!(harness.state().tabs[0].selected.is_some());
+        assert_eq!(harness.state().preferences.unified, unified);
+        harness.get_by_label("Preview").click();
+        harness.run_steps(3);
+        assert!(harness.state().tabs[0].document_mode);
+    }
 
     // Switching files returns to the diff; a deleted file has nothing to preview.
     harness.state_mut().tabs[0].select_file(1, false);

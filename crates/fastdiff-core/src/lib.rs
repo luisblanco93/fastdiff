@@ -1,11 +1,16 @@
 //! Read-only review of the current Git index and working tree.
 mod document;
+mod image;
 mod model;
 mod patch;
 mod process;
 mod repository;
 
 pub use document::{TextDocument, read_document};
+pub use image::{
+    IMAGE_TOO_LARGE, ImageFile, ImageSides, ImageSource, MAX_IMAGE_BYTES, is_image_path,
+    read_image_file,
+};
 pub use model::{
     CommittedComparison, Comparison, DiffDocument, DiffRow, FileChange, GitPath, PullRequestInfo,
     PullRequestSpec, PullRequestStatus, ReflogEntry, ReflogList, ReflogRequest, RowKind, View,

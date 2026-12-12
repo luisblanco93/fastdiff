@@ -6,19 +6,26 @@ pub(crate) fn summary(label: &str, message: impl Into<String>) -> Comparison {
         patch: String::new(),
         rows: Vec::new(),
         summary: Some(message.into()),
+        images: None,
     }
 }
 
-pub(crate) fn parse(label: &str, patch: String, limit: usize) -> Comparison {
-    if patch
+pub(crate) const BINARY_SUMMARY: &str = "Binary file changed; text preview unavailable.";
+
+pub(crate) fn is_binary(patch: &str) -> bool {
+    patch
         .lines()
         .any(|line| line.starts_with("Binary files ") || line == "GIT binary patch")
-    {
+}
+
+pub(crate) fn parse(label: &str, patch: String, limit: usize) -> Comparison {
+    if is_binary(&patch) {
         return Comparison {
             label: label.into(),
             patch,
             rows: Vec::new(),
-            summary: Some("Binary file changed; text preview unavailable.".into()),
+            summary: Some(BINARY_SUMMARY.into()),
+            images: None,
         };
     }
     let mut parser = Parser {
@@ -53,6 +60,7 @@ pub(crate) fn parse(label: &str, patch: String, limit: usize) -> Comparison {
         patch,
         rows: parser.rows,
         summary,
+        images: None,
     }
 }
 

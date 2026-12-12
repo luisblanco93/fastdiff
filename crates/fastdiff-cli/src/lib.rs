@@ -8,7 +8,7 @@ mod launch;
 mod pipe;
 
 pub use args::{Command, HELP, OpenRequest, OpenTarget, WslTarget, parse};
-pub use backend::{Backend, HelperClient};
+pub use backend::{Backend, HelperClient, ImageData};
 pub use frame::{MAX_MESSAGE_BYTES, read_frame, write_frame};
 pub use helper::{
     HelperRequest, HelperResponse, RequestEnvelope, ResponseEnvelope, run_helper, run_stdio_helper,

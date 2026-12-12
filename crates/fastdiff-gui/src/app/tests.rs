@@ -6,10 +6,7 @@ use crate::{
         test_support::{ProgressGuard, poll_until},
     },
 };
-use egui_kittest::{
-    Harness,
-    kittest::{NodeT, Queryable},
-};
+use egui_kittest::{Harness, kittest::Queryable};
 use fastdiff_core::{CancelToken, Comparison, DiffDocument, DiffRow};
 use std::sync::Arc;
 
@@ -67,6 +64,7 @@ pub(super) fn fixture() -> ReviewTab {
             label: (*label).into(),
             patch: format!("{label} patch"),
             summary: None,
+            images: None,
             rows: vec![DiffRow {
                 kind: RowKind::Addition,
                 old_number: None,
@@ -372,17 +370,6 @@ fn toolbar_layout_toggle_restores_split_at_wide_width() {
 }
 
 #[test]
-fn toolbar_layout_toggle_does_not_change_full_document_mode() {
-    let mut app = viewer();
-    app.tabs[0].document_mode = true;
-    let mut harness = Harness::new_state(|context, app| app.show(context), app);
-    harness.get_by_label("Unified").click();
-    harness.run();
-    assert!(!harness.state().preferences.unified);
-    assert!(harness.state().tabs[0].document_mode);
-}
-
-#[test]
 fn toolbar_ui_zoom_scales_navigation_without_changing_source_font_preference() {
     let mut harness = Harness::new_state(|context, app| app.show(context), viewer());
     let source_font_size = harness.state().preferences.font_size;
@@ -632,12 +619,9 @@ fn git_filters_keep_diff_mode_and_tree_when_selection_disappears() {
                 );
                 if empty {
                     assert!(harness.query_by_label("No changes in this view").is_some());
-                    assert!(harness.query_by_label("Git Diff").is_some());
                     assert!(
-                        harness
-                            .get_by_label("Full file")
-                            .accesskit_node()
-                            .is_disabled()
+                        harness.query_by_label("Source").is_none(),
+                        "no file is selected"
                     );
                 }
             }
@@ -646,33 +630,7 @@ fn git_filters_keep_diff_mode_and_tree_when_selection_disappears() {
 }
 
 #[test]
-fn full_file_disables_git_buttons_and_shortcuts() {
-    let mut app = viewer();
-    app.tabs[0].document_mode = true;
-    let mut harness = Harness::new_state(|context, app| app.show(context), app);
-    for (label, key) in [
-        ("All", egui::Key::Num1),
-        ("Unstaged", egui::Key::Num2),
-        ("Staged", egui::Key::Num3),
-        ("Unpushed", egui::Key::Num4),
-    ] {
-        assert!(
-            harness
-                .get_by_role_and_label(egui::accesskit::Role::Button, label)
-                .accesskit_node()
-                .is_disabled()
-        );
-        harness.key_press_modifiers(egui::Modifiers::COMMAND, key);
-        harness.run();
-        assert_eq!(harness.state().tabs[0].view, View::All);
-        assert!(harness.state().tabs[0].document_mode);
-        assert!(!harness.state().tabs[0].loading);
-        assert!(harness.state().tabs[0].presentation.is_some());
-    }
-}
-
-#[test]
-fn full_file_can_return_to_git_when_selected_file_has_no_changes() {
+fn an_open_file_can_return_to_git_when_selected_file_has_no_changes() {
     for empty in [false, true] {
         let mut app = viewer();
         let tab = &mut app.tabs[0];
@@ -683,13 +641,7 @@ fn full_file_can_return_to_git_when_selected_file_has_no_changes() {
         }
         let files = tab.files.clone();
         let mut harness = Harness::new_state(|context, app| app.show(context), app);
-        assert!(
-            !harness
-                .get_by_label("Git Diff")
-                .accesskit_node()
-                .is_disabled()
-        );
-        harness.get_by_label("Git Diff").click();
+        harness.get_by_label("All").click();
         harness.run_steps(2);
         let tab = &mut harness.state_mut().tabs[0];
         assert!(!tab.document_mode);
@@ -739,7 +691,7 @@ fn document_target_git_view_does_not_select_another_files_changes() {
 }
 
 #[test]
-fn automatic_refresh_does_not_open_full_file_after_changes_disappear() {
+fn automatic_refresh_does_not_open_the_file_after_changes_disappear() {
     let mut tab = fixture();
     tab.apply_events(
         vec![Event::Status {

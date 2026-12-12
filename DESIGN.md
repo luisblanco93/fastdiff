@@ -208,8 +208,8 @@ A single-window shell: tab strip (tabs left, window-wide UI scale and Help right
 - **Rhythm:** interactive rows are 24px (tabs, tree rows, tab close targets); Reflog rows are 22px; item spacing is egui's 8×3.
 - **Diff:** both panes share one vertical scroll position; each pane scrolls long lines horizontally with a fixed 64px gutter. Below 640px of diff width side-by-side becomes unified; it returns at 680px.
 - **Context folding:** unchanged runs longer than 8 lines collapse to 3 lines at each edge plus a fold row.
-- **Toolbar rows:** one row from 620px of width; below that, search and Full file / Git Diff on the first row and the Git views on the second. egui cannot wrap widget groups, so the break is an explicit threshold.
-- **Path row:** above the content, the selected path (truncated, monospace) at the left and Side by side | Unified at the right. It is always shown. There is no Copy button: right-clicking the path, or a file in the tree, opens a context menu with Copy path and, for the shown file, Copy comparison / Copy patch / Copy source (hover text on the path: "Right-click to copy"). Keyboard copy shortcuts are unchanged.
+- **Toolbar rows:** one row from 480px of width; below that, search on the first row and the Git views on the second. A tab opened for one file has no Git views. egui cannot wrap widget groups, so the break is an explicit threshold.
+- **Path row:** above the content, the selected path (truncated, monospace) at the left, Side by side | Unified (not in a tab opened for one file), Preview (Markdown only) | Source at the right. A pull request tab has no Source. Below 360px of panel width the layout choice moves to a second row. It is always shown. There is no Copy button: right-clicking the path, or a file in the tree, opens a context menu with Copy path and, for the shown file, Copy comparison / Copy patch / Copy source (hover text on the path: "Right-click to copy"). Keyboard copy shortcuts are unchanged.
 - **Density:** compact by default; controls are reflowed, never hidden.
 
 ## Elevation & Depth
@@ -237,10 +237,10 @@ Compact and utilitarian: small, unadorned, every state legible.
 - **Window controls:** UI −, zoom percentage, UI +, and Help sit at the right end of the tab row.
 
 ### Toolbar buttons
-- **Shape:** 2px radius. Plain buttons (the search arrows) have a Chrome Control fill; the Full file / Git Diff, Git view and layout choices are frameless until selected.
-- **Selected (Full file / Git Diff / All / Unstaged / Staged / Unpushed / Side by side / Unified):** Chrome Selection fill with Chrome Focus label.
-- **Disabled:** dimmed; Git filters are disabled in Full file mode.
-- **Pull request button:** in a pull request tab, one selected-style button ("PR #123" with the pull request glyph) stands where the Git view buttons are, and the Full file / Git Diff group is left out because a pull request has one view. The toolbar reads search, then this button. It has no action, a focus ring, and the hover text "Pull request #123".
+- **Shape:** 2px radius. Plain buttons (the search arrows) have a Chrome Control fill; the Git view, layout and Preview / Source choices are frameless until selected.
+- **Selected (All / Unstaged / Staged / Unpushed / Side by side / Unified / Preview / Source):** Chrome Selection fill with Chrome Focus label. While the file is shown without its diff, Preview or Source is selected and no Git view or layout is; a click on either layout returns to the diff.
+- **Disabled:** dimmed; Preview and Source are disabled for a deleted file.
+- **Pull request button:** in a pull request tab, one selected-style button ("PR #123" with the pull request glyph) stands where the Git view buttons are, because a pull request has one view. The toolbar reads search, then this button. It has no action, a focus ring, and the hover text "Pull request #123".
 - **Search arrows:** Previous / Next match, 20px, drawn as up/down chevrons (egui's default fonts have no arrow glyphs) and flush against the search field with a 1px gap.
 - **Small buttons:** UI − / UI +, Help use egui's small style (about 15px high).
 
@@ -254,6 +254,11 @@ Compact and utilitarian: small, unadorned, every state legible.
 - **Fills:** Deep Moss for additions, Dried Wine for deletions, Slate Ink for context, Tide Blue for search matches.
 - **Headers:** Periwinkle monospace text, no background.
 - **Fold row:** an expandable stand-in for hidden context.
+
+### Image view
+- **Layout:** pictures, captions, and comparison headings are centered in their column, and a lone file is also centered vertically. A caption sits above each picture (`Before · 120 × 80 · 3.4 KB`, or `120 × 80 · 3.4 KB` for a lone file). Side by side makes two columns, Unified and a narrow window stack them, and a tall view scrolls vertically.
+- **Picture:** shrunk to fit its column and the panel, never enlarged, over an 8px checkerboard of two neutral grays derived from the panel color. Each picture carries its caption as its accessible label.
+- **Failure:** a warning-colored message in place of one picture; the other side still draws.
 
 ### Inputs
 - **Style:** egui text edit; the toolbar search is 150px wide, the filename filter fills the sidebar width with a drawn magnifier.

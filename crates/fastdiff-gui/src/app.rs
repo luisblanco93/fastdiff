@@ -29,7 +29,9 @@ const TOOLBAR_PANEL_BOTTOM_MARGIN: i8 = 6;
 const SIDEBAR_TOP_GAP: f32 = 6.0;
 const BRANCH_LABEL_MAX_WIDTH: f32 = 360.0;
 /// Below this width the toolbar breaks into two rows; egui cannot wrap widget groups.
-const TWO_ROW_TOOLBAR_WIDTH: f32 = 620.0;
+const TWO_ROW_TOOLBAR_WIDTH: f32 = 480.0;
+/// Below this width the diff layout choice moves under the path row, so no button is cut off.
+const LAYOUT_ROW_WIDTH: f32 = 360.0;
 /// Width of the "N matches" label and its spacing, which only an active search adds to row one.
 const MATCH_COUNT_RESERVE: f32 = 80.0;
 
@@ -39,6 +41,8 @@ fn toolbar_needs_two_rows(width: f32, searching: bool) -> bool {
 }
 
 mod highlight;
+#[cfg(test)]
+mod image_tests;
 mod markdown;
 mod markdown_links;
 #[cfg(test)]
@@ -70,6 +74,8 @@ mod responsive_tests;
 
 #[cfg(test)]
 mod snapshot_tests;
+#[cfg(test)]
+mod source_tests;
 
 #[cfg(test)]
 mod ipc_tests;
@@ -213,12 +219,29 @@ impl ReviewTab {
         }
     }
 
+    /// A repository or pull request tab lists changed files; a tab opened for one file does not.
+    fn has_changes(&self) -> bool {
+        self.has_repository && self.request.target == OpenTarget::Repository
+    }
+
+    /// All, Unstaged, Staged, and Unpushed belong to local changes; a pull request has one view.
+    fn has_git_views(&self) -> bool {
+        self.has_changes() && !self.is_pull_request()
+    }
+
+    /// Shows the changes of `view`, also when the tab was showing the file itself.
     fn set_view(&mut self, view: View) {
-        if !self.has_repository || self.document_mode || self.view == view || self.is_pull_request()
-        {
+        if !self.has_git_views() {
             return;
         }
-        self.document_mode = false;
+        if self.document_mode {
+            self.view = view;
+            self.toggle_document(false);
+            return;
+        }
+        if self.view == view {
+            return;
+        }
         self.view = view;
         self.reveal_requested = false;
         self.presentation = None;
@@ -581,7 +604,12 @@ impl ReviewTab {
         };
         let index = self.visible_files[target];
         self.tree.reveal(index);
-        self.selected = Some(self.files[index].path.clone());
+        if self.document_mode {
+            // Refreshes skip a file shown without its diff, so nothing else would replace it.
+            self.select_file(index, false);
+        } else {
+            self.selected = Some(self.files[index].path.clone());
+        }
     }
 
     fn clear_search_results(&mut self) {
@@ -648,6 +676,7 @@ impl Fastdiff {
         store: SettingsStore,
     ) -> Self {
         context.set_zoom_factor(store.settings().zoom);
+        crate::render::configure_clicks(context);
         let mut appearance = theme_menu::Appearance::new(store, session_theme(&request));
         appearance.apply(context);
         egui_extras::install_image_loaders(context);
@@ -1013,7 +1042,8 @@ impl Fastdiff {
             });
         });
         let maximum_sidebar = (context.content_rect().width() * 0.4).max(1.0);
-        if tab.has_repository && (!tab.document_mode || tab.is_pull_request() || tab.reflog_open) {
+        // The changes stay in sight, also while the tab shows a file itself.
+        if tab.has_changes() || (tab.has_repository && tab.reflog_open) {
             egui::SidePanel::left("files")
                 .resizable(true)
                 .default_width(260.0_f32.min(maximum_sidebar))
@@ -1044,55 +1074,80 @@ impl Fastdiff {
                 if presentation.unified && !self.preferences.unified && !tab.document_mode {
                     ui.small("Unified · narrow window");
                 }
-                for comparison in &presentation.document.document.comparisons {
+                let pictures = &presentation.document.images;
+                for (index, comparison) in presentation
+                    .document
+                    .document
+                    .comparisons
+                    .iter()
+                    .enumerate()
+                {
+                    // A comparison with pictures shows them instead of the binary summary.
+                    if pictures.get(index).is_some_and(|images| !images.is_empty()) {
+                        continue;
+                    }
                     if let Some(summary) = &comparison.summary {
                         ui.label(format!("{}: {summary}", comparison.label));
                     }
                 }
-                if let Some(crate::render::DisplayLine::Limit { omitted }) =
-                    presentation.lines.last()
-                {
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        format!("Rendering limited to 100,000 rows; {omitted} rows omitted"),
+                let has_images = presentation.document.has_images();
+                let has_rows = !presentation.document.rows.is_empty();
+                if has_images {
+                    crate::render::image::show(
+                        ui,
+                        ("images", tab.id, &markdown_path),
+                        &presentation.document,
+                        presentation.unified,
+                        has_rows,
                     );
                 }
-                let marker = self.benchmark.marker(&TabLocus::new(
-                    &tab.request,
-                    &tab.root,
-                    tab.selected.as_ref(),
-                    tab.view,
-                ));
-                // A pending benchmark marker is only drawn by the source view.
-                let display = if markdown_eligible && marker.is_none() {
-                    tab.markdown.resolve(&presentation.document)
-                } else {
-                    MarkdownDisplay::Source
-                };
-                if display == MarkdownDisplay::TooLarge {
-                    ui.colored_label(ui.visuals().warn_fg_color, MARKDOWN_LIMIT_NOTICE);
-                }
-                if display == MarkdownDisplay::Rendered {
-                    // The id omits the document, so a reload keeps the scroll position.
-                    let link = tab.markdown.show(
-                        ui,
-                        ("markdown", tab.id, &markdown_path),
-                        self.preferences.font_size,
-                    );
-                    link_request = link.and_then(|link| tab.link_request(&link));
-                } else {
-                    let marker_visible = presentation.show_tracked(
-                        ui,
-                        egui::Id::new((
-                            "diff",
-                            tab.id,
-                            Arc::as_ptr(&presentation.document),
-                            tab.view as u8,
-                        )),
-                        self.preferences.font_size,
-                        marker,
-                    );
-                    self.benchmark.rendered(marker_visible);
+                // A picture-only document has nothing left for the text view to draw.
+                if !has_images || has_rows {
+                    if let Some(crate::render::DisplayLine::Limit { omitted }) =
+                        presentation.lines.last()
+                    {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            format!("Rendering limited to 100,000 rows; {omitted} rows omitted"),
+                        );
+                    }
+                    let marker = self.benchmark.marker(&TabLocus::new(
+                        &tab.request,
+                        &tab.root,
+                        tab.selected.as_ref(),
+                        tab.view,
+                    ));
+                    // A pending benchmark marker is only drawn by the source view.
+                    let display = if markdown_eligible && marker.is_none() {
+                        tab.markdown.resolve(&presentation.document)
+                    } else {
+                        MarkdownDisplay::Source
+                    };
+                    if display == MarkdownDisplay::TooLarge {
+                        ui.colored_label(ui.visuals().warn_fg_color, MARKDOWN_LIMIT_NOTICE);
+                    }
+                    if display == MarkdownDisplay::Rendered {
+                        // The id omits the document, so a reload keeps the scroll position.
+                        let link = tab.markdown.show(
+                            ui,
+                            ("markdown", tab.id, &markdown_path),
+                            self.preferences.font_size,
+                        );
+                        link_request = link.and_then(|link| tab.link_request(&link));
+                    } else {
+                        let marker_visible = presentation.show_tracked(
+                            ui,
+                            egui::Id::new((
+                                "diff",
+                                tab.id,
+                                Arc::as_ptr(&presentation.document),
+                                tab.view as u8,
+                            )),
+                            self.preferences.font_size,
+                            marker,
+                        );
+                        self.benchmark.rendered(marker_visible);
+                    }
                 }
             } else if tab.loading {
                 ui.centered_and_justified(|ui| {
@@ -1131,21 +1186,19 @@ impl Fastdiff {
 
     fn toolbar(tab: &mut ReviewTab, ui: &mut egui::Ui) {
         ui.add_space(TOOLBAR_TOP_GAP);
-        if !toolbar_needs_two_rows(ui.available_width(), !tab.search.is_empty()) {
+        let has_changes = tab.has_changes();
+        if !has_changes || !toolbar_needs_two_rows(ui.available_width(), !tab.search.is_empty()) {
             ui.horizontal(|ui| {
                 Self::search_controls(tab, ui);
-                Self::mode_controls(tab, ui);
-                Self::view_controls(tab, ui, true);
+                if has_changes {
+                    ui.separator();
+                    Self::view_controls(tab, ui);
+                }
             });
         } else {
             // Last-resort per-widget wrapping for very high UI zoom on the narrowest window.
-            ui.horizontal_wrapped(|ui| {
-                Self::search_controls(tab, ui);
-                Self::mode_controls(tab, ui);
-            });
-            if tab.has_repository {
-                ui.horizontal_wrapped(|ui| Self::view_controls(tab, ui, false));
-            }
+            ui.horizontal_wrapped(|ui| Self::search_controls(tab, ui));
+            ui.horizontal_wrapped(|ui| Self::view_controls(tab, ui));
         }
     }
 
@@ -1192,46 +1245,8 @@ impl Fastdiff {
         }
     }
 
-    fn mode_controls(tab: &mut ReviewTab, ui: &mut egui::Ui) {
-        // A pull request has one view, so there is no Full file / Git Diff choice to offer.
-        if tab.is_pull_request() {
-            return;
-        }
-        if !(tab.has_repository
-            || tab.selected.is_some()
-            || tab.request.target == OpenTarget::Document)
-        {
-            return;
-        }
-        ui.separator();
-        if ui
-            .add_enabled(
-                tab.full_available
-                    && (tab.selected.is_some() || tab.request.target == OpenTarget::Document),
-                egui::Button::selectable(tab.document_mode, "Full file"),
-            )
-            .clicked()
-        {
-            tab.open_full_file();
-        }
-        if ui
-            .add_enabled(
-                tab.has_repository,
-                egui::Button::selectable(!tab.document_mode, "Git Diff"),
-            )
-            .clicked()
-        {
-            tab.toggle_document(false);
-        }
-    }
-
-    fn view_controls(tab: &mut ReviewTab, ui: &mut egui::Ui, leading_separator: bool) {
-        if !tab.has_repository {
-            return;
-        }
-        if leading_separator {
-            ui.separator();
-        }
+    /// None is highlighted while the tab shows the file itself; a click returns to the diff.
+    fn view_controls(tab: &mut ReviewTab, ui: &mut egui::Ui) {
         if tab.is_pull_request() {
             pull_request::toolbar_button(tab, ui);
             return;
@@ -1242,10 +1257,8 @@ impl Fastdiff {
             ("Staged", View::Staged),
             ("Unpushed", View::Unpushed),
         ] {
-            let response = ui.add_enabled(
-                !tab.document_mode,
-                egui::Button::selectable(tab.view == view, label),
-            );
+            let active = !tab.document_mode && tab.view == view;
+            let response = ui.add(egui::Button::selectable(active, label));
             let response = if view == View::All {
                 response.on_hover_text(
                     "Unpushed commits, staged edits, unstaged edits, and untracked files",
@@ -1267,50 +1280,63 @@ impl Fastdiff {
         } else {
             tab.selected.as_ref().map(GitPath::display)
         };
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                if tab.markdown_eligible() && !tab.is_pull_request() {
-                    tab.markdown_mode_buttons(ui);
-                } else {
-                    if tab.markdown_selectable() {
-                        tab.markdown_open_button(ui);
-                    } else if tab.pull_request_preview_offered() {
-                        tab.pull_request_preview_button(ui);
-                    }
-                    ui.add_enabled_ui(!tab.document_mode, |ui| {
-                        for (label, value) in [("Unified", true), ("Side by side", false)] {
-                            if ui
-                                .add(egui::Button::selectable(*unified == value, label))
-                                .on_hover_text(shortcuts::binding_label(
-                                    "Diff layout for all tabs (Ctrl+Shift+U)",
-                                ))
-                                .clicked()
-                            {
-                                *unified = value;
-                            }
-                        }
-                    });
+        // A tab opened for one file has no diff to lay out.
+        let has_layout = tab.has_changes() || !tab.document_mode;
+        let separate_layout = ui.available_width() < LAYOUT_ROW_WIDTH;
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        let right_to_left = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(row, right_to_left, |ui| {
+            tab.file_buttons(ui);
+            if has_layout && !separate_layout {
+                Self::layout_buttons(tab, ui, unified);
+            }
+            // Not justified: only the text itself is clickable and highlighted.
+            let path_layout =
+                egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Min);
+            ui.with_layout(path_layout, |ui| {
+                if let Some(path) = &path {
+                    highlight::highlightable_label(
+                        ui,
+                        "path",
+                        path,
+                        egui::RichText::new(path).monospace(),
+                    )
+                    .on_hover_text("Right-click to copy")
+                    .context_menu(|ui| Self::copy_menu(tab, ui, path, None));
                 }
-                // Not justified: only the text itself is clickable and highlighted.
-                let path_layout = egui::Layout::left_to_right(egui::Align::Center)
-                    .with_main_align(egui::Align::Min);
-                ui.with_layout(path_layout, |ui| {
-                    if let Some(path) = &path {
-                        highlight::highlightable_label(
-                            ui,
-                            "path",
-                            path,
-                            egui::RichText::new(path).monospace(),
-                        )
-                        .on_hover_text("Right-click to copy")
-                        .context_menu(|ui| Self::copy_menu(tab, ui, path, None));
-                    }
-                });
-            },
-        );
+            });
+        });
+        if has_layout && separate_layout {
+            ui.allocate_ui_with_layout(row, right_to_left, |ui| {
+                Self::layout_buttons(tab, ui, unified);
+            });
+        }
         ui.separator();
+    }
+
+    /// Added right to left, so Side by side appears first. While Preview or Source is shown
+    /// neither is highlighted, and a click returns to the diff in that layout.
+    fn layout_buttons(tab: &mut ReviewTab, ui: &mut egui::Ui, unified: &mut bool) {
+        for (label, value) in [("Unified", true), ("Side by side", false)] {
+            if ui
+                .add(egui::Button::selectable(
+                    !tab.document_mode && *unified == value,
+                    label,
+                ))
+                .on_hover_text(shortcuts::binding_label(
+                    "Diff layout for all tabs (Ctrl+Shift+U)",
+                ))
+                .clicked()
+            {
+                *unified = value;
+                if tab.is_pull_request() && tab.document_mode {
+                    // The fetched diff is still current, so the pull request is not fetched again.
+                    tab.toggle_pull_request_preview();
+                } else {
+                    tab.toggle_document(false);
+                }
+            }
+        }
     }
 
     /// The copy actions of a right-click menu. `path` is what Copy path copies. The comparison
@@ -1335,6 +1361,14 @@ impl Fastdiff {
             return;
         }
         ui.separator();
+        // A picture has no source text to copy.
+        let has_pictures = tab.presentation.as_ref().is_some_and(|presentation| {
+            presentation
+                .document
+                .images
+                .get(tab.comparison)
+                .is_some_and(|images| !images.is_empty())
+        });
         ui.add_enabled_ui(available, |ui| {
             if let Some(presentation) = &mut tab.presentation {
                 let comparisons = &presentation.document.document.comparisons;
@@ -1357,7 +1391,10 @@ impl Fastdiff {
                 }
             }
             for (label, source) in [("Copy patch", false), ("Copy source", true)] {
-                if ui.button(label).clicked() {
+                if ui
+                    .add_enabled(!(source && has_pictures), egui::Button::new(label))
+                    .clicked()
+                {
                     tab.copy_comparison(ui.ctx(), source);
                     ui.close();
                 }

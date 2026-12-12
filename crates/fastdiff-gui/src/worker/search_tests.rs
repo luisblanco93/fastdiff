@@ -9,6 +9,7 @@ fn document(rows: &[(&str, &str)]) -> PreparedDocument {
                 label: "Search".into(),
                 patch: String::new(),
                 summary: None,
+                images: None,
                 rows: rows
                     .iter()
                     .map(|(left, right)| DiffRow {

@@ -1,4 +1,4 @@
-use crate::{Error, Result};
+use crate::{Error, Result, image::ImageSides};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
@@ -159,6 +159,9 @@ pub struct Comparison {
     pub patch: String,
     pub rows: Vec<DiffRow>,
     pub summary: Option<String>,
+    /// Set for a binary change of an image, so a viewer can fetch and show the pictures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<ImageSides>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
