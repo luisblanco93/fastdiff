@@ -7,6 +7,7 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 ### Added
 
 - Review a GitHub pull request with `dff https://github.com/<owner>/<repo>/pull/<number>` or `dff --pr <number>`. The pull request's changed files open in a tab with the same diff view as Unpushed. The commits are fetched with Git into private `refs/fastdiff/` refs, so your branches and working tree are untouched. With the GitHub CLI (`gh`) installed and signed in, the tab shows the title, author, state, and target branch. Press F5 to fetch again. A pull request tab has its own icon, a header with the title, state, and branches, and a + button after the last tab opens another pull request from a link or number; pasting a pull request link outside a text field does the same. The state shows as a GitHub-style pill, and a Markdown file of the pull request can be previewed rendered from its head commit.
+
 ### Changed
 
 - Copy path, patch, and source now open from a right-click on the path above the content or on a file in the tree, instead of a Copy button in the path row. The copy shortcuts are unchanged.
