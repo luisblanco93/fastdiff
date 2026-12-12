@@ -76,7 +76,7 @@ fn source_shows_the_file_and_every_git_view_returns_to_the_diff() {
                 assert!(!highlighted(&harness, label), "{label}");
             }
             // The diff layout means nothing for a whole file.
-            assert!(!shown(&harness, "Unified") && !shown(&harness, "Side by side"));
+            assert!(!highlighted(&harness, "Unified") && !highlighted(&harness, "Side by side"));
             if by_key {
                 harness.key_press_modifiers(egui::Modifiers::COMMAND, key);
                 harness.run_steps(2);
@@ -109,24 +109,28 @@ fn a_markdown_diff_offers_preview_and_source_and_highlights_the_one_shown() {
 }
 
 #[test]
-fn the_changes_stay_in_sight_and_diff_returns_to_them() {
+fn the_changes_stay_in_sight_and_the_layout_buttons_return_to_them() {
     for (path, label) in [
         ("src/main.rs", "Source"),
         ("docs/README.md", "Source"),
         ("docs/README.md", "Preview"),
     ] {
         let mut harness = harness(path, |tab| tab.view = View::Unstaged);
-        assert!(!shown(&harness, "Diff"), "the diff is already shown");
         click(&mut harness, label);
         assert!(harness.state().tabs[0].document_mode);
         assert!(shown(&harness, "src/main.rs"), "the file list is visible");
-        click(&mut harness, "Diff");
-        let tab = &harness.state().tabs[0];
-        assert!(!tab.document_mode, "{path}: {label}");
-        assert_eq!(tab.view, View::Unstaged);
-        assert!(highlighted(&harness, "Unstaged") && !highlighted(&harness, label));
+        for (layout, unified) in [("Unified", true), ("Side by side", false)] {
+            click(&mut harness, layout);
+            let tab = &harness.state().tabs[0];
+            assert!(!tab.document_mode, "{path}: {label} to {layout}");
+            assert_eq!(tab.view, View::Unstaged);
+            assert_eq!(harness.state().preferences.unified, unified);
+            assert!(highlighted(&harness, "Unstaged") && highlighted(&harness, layout));
+            assert!(!highlighted(&harness, label));
+            click(&mut harness, label);
+            assert!(harness.state().tabs[0].document_mode);
+        }
         // A click in the list also shows the diff of that file.
-        click(&mut harness, label);
         click(&mut harness, "src/main.rs");
         let tab = &harness.state().tabs[0];
         assert!(!tab.document_mode, "{path}: {label}");
@@ -185,7 +189,7 @@ fn a_tab_opened_for_one_file_stays_on_it() {
         let mut harness = file_tab(path);
         assert_eq!(shown(&harness, "Source"), markdown, "{path}");
         assert_eq!(shown(&harness, "Preview"), markdown, "{path}");
-        assert!(!shown(&harness, "Diff"), "{path}");
+        assert!(!shown(&harness, "Unified") && !shown(&harness, "Side by side"));
         for (label, key, _) in VIEWS {
             assert!(!shown(&harness, label), "{path}: {label}");
             harness.key_press_modifiers(egui::Modifiers::COMMAND, key);

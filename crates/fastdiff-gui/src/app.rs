@@ -1216,14 +1216,16 @@ impl Fastdiff {
         } else {
             tab.selected.as_ref().map(GitPath::display)
         };
+        // A tab opened for one file has no diff to lay out.
+        let has_layout = tab.has_git_views() || !tab.document_mode;
         let separate_layout = ui.available_width() < LAYOUT_ROW_WIDTH;
         let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
         let right_to_left = egui::Layout::right_to_left(egui::Align::Center);
         ui.allocate_ui_with_layout(row, right_to_left, |ui| {
             Self::copy_menu(tab, ui);
             tab.file_buttons(ui);
-            if !tab.document_mode && !separate_layout {
-                Self::layout_buttons(ui, unified);
+            if has_layout && !separate_layout {
+                Self::layout_buttons(tab, ui, unified);
             }
             // Not justified: only the text itself is clickable and highlighted.
             let path_layout =
@@ -1239,25 +1241,30 @@ impl Fastdiff {
                 }
             });
         });
-        if !tab.document_mode && separate_layout {
+        if has_layout && separate_layout {
             ui.allocate_ui_with_layout(row, right_to_left, |ui| {
-                Self::layout_buttons(ui, unified);
+                Self::layout_buttons(tab, ui, unified);
             });
         }
         ui.separator();
     }
 
-    /// Added right to left, so Side by side appears first.
-    fn layout_buttons(ui: &mut egui::Ui, unified: &mut bool) {
+    /// Added right to left, so Side by side appears first. While Preview or Source is shown
+    /// neither is highlighted, and a click returns to the diff in that layout.
+    fn layout_buttons(tab: &mut ReviewTab, ui: &mut egui::Ui, unified: &mut bool) {
         for (label, value) in [("Unified", true), ("Side by side", false)] {
             if ui
-                .add(egui::Button::selectable(*unified == value, label))
+                .add(egui::Button::selectable(
+                    !tab.document_mode && *unified == value,
+                    label,
+                ))
                 .on_hover_text(shortcuts::binding_label(
                     "Diff layout for all tabs (Ctrl+Shift+U)",
                 ))
                 .clicked()
             {
                 *unified = value;
+                tab.toggle_document(false);
             }
         }
     }
