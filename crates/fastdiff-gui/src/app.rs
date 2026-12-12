@@ -572,7 +572,12 @@ impl ReviewTab {
         };
         let index = self.visible_files[target];
         self.tree.reveal(index);
-        self.selected = Some(self.files[index].path.clone());
+        if self.document_mode {
+            // Refreshes skip a file shown without its diff, so nothing else would replace it.
+            self.select_file(index, false);
+        } else {
+            self.selected = Some(self.files[index].path.clone());
+        }
     }
 
     fn clear_search_results(&mut self) {

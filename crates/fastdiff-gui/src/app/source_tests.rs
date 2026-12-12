@@ -135,6 +135,19 @@ fn the_changes_stay_in_sight_and_diff_returns_to_them() {
 }
 
 #[test]
+fn moving_to_another_file_by_keyboard_leaves_the_source_of_the_old_one() {
+    let mut harness = harness("docs/README.md", |_| {});
+    click(&mut harness, "Source");
+    let generation = harness.state().tabs[0].generation;
+    harness.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowDown);
+    harness.run_steps(2);
+    let tab = &harness.state().tabs[0];
+    assert_eq!(tab.selected, Some(GitPath(b"src/main.rs".to_vec())));
+    assert!(!tab.document_mode && tab.presentation.is_none());
+    assert!(tab.generation > generation, "the new file is requested");
+}
+
+#[test]
 fn a_deleted_file_has_no_source_and_an_image_shows_alone() {
     let harness_deleted = harness("docs/README.md", |tab| tab.full_available = false);
     for label in ["Source", "Preview"] {
