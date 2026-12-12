@@ -2,6 +2,16 @@ use super::selection::{Pane, Point, Selection};
 use crate::worker::PreparedDocument;
 use std::sync::Arc;
 
+/// The longest pause in a double click. The toolkit default of 0.3 s is shorter than the 0.5 s
+/// that Windows uses, so a relaxed double click did nothing.
+const DOUBLE_CLICK_SECONDS: f64 = 0.6;
+
+pub(crate) fn configure_clicks(context: &egui::Context) {
+    context.options_mut(|options| {
+        options.input_options.max_double_click_delay = DOUBLE_CLICK_SECONDS;
+    });
+}
+
 impl super::DiffPresentation {
     pub(super) fn scroll_arrows(&mut self, ui: &egui::Ui, viewport: egui::Rect, font_size: f32) {
         if ui.ctx().wants_keyboard_input()
@@ -137,8 +147,8 @@ fn press(
     }) {
         return;
     }
-    let press = ui.input(|input| {
-        input.events.iter().find_map(|event| match event {
+    let (press, presses) = ui.input(|input| {
+        let mut presses = input.events.iter().filter_map(|event| match event {
             egui::Event::PointerButton {
                 pos,
                 button: egui::PointerButton::Primary,
@@ -146,7 +156,9 @@ fn press(
                 ..
             } => Some(*pos),
             _ => None,
-        })
+        });
+        let first = presses.next();
+        (first, presses.count() + usize::from(first.is_some()))
     });
     if let Some(pointer) = press
         && let Some(cell) = cells.iter().find(|cell| cell.rect.contains(pointer))
@@ -155,14 +167,19 @@ fn press(
         if let Some(focus) = ui.memory(|memory| memory.focused()) {
             ui.memory_mut(|memory| memory.surrender_focus(focus));
         }
+        let shift = ui.input(|i| i.modifiers.shift);
+        // A slow frame can hold both clicks; otherwise the previous one must be on this line.
+        let repeated = !shift
+            && (presses > 1 || selection.touches(cell.comparison, cell.pane, cell.point.row));
         selection.begin(
             document,
             cell.comparison,
             cell.pane,
             cell.point_at(pointer),
-            ui.input(|i| i.modifiers.shift),
+            shift,
             false,
         );
+        selection.repeated_click = repeated;
     }
 }
 
@@ -175,7 +192,9 @@ pub(super) fn drag(
 ) -> Option<f32> {
     press(ui, document, selection, cells);
     for cell in cells {
-        if cell.response.double_clicked()
+        // The toolkit reports every further quick click as a triple click.
+        if selection.repeated_click
+            && (cell.response.double_clicked() || cell.response.triple_clicked())
             && let Some(pointer) = cell.response.interact_pointer_pos()
         {
             selection.begin(

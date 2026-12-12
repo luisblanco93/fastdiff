@@ -10,6 +10,10 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 - PNG, JPEG, GIF (first frame), WebP, BMP, and ICO are supported. Pictures shrink to fit and are never enlarged, with a gray checkerboard behind them to show transparency. Images over 10 MiB or 64 megapixels, damaged images, and Git LFS pointer files show a short message for that side, and the other side still shows. SVG, zoom, and pixel comparison are not included.
 - The helper protocol is now 6. Update the Windows GUI and the WSL helper together.
 
+### Fixed
+
+- Double-clicking to select a line no longer needs two very quick clicks, and an extra quick click no longer clears the selection.
+
 ## [1.4.2] - 2026-12-09
 
 ### Added

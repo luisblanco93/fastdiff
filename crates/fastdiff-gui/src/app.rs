@@ -621,6 +621,7 @@ impl Fastdiff {
         store: SettingsStore,
     ) -> Self {
         context.set_zoom_factor(store.settings().zoom);
+        crate::render::configure_clicks(context);
         let mut appearance = theme_menu::Appearance::new(store, session_theme(&request));
         appearance.apply(context);
         egui_extras::install_image_loaders(context);
