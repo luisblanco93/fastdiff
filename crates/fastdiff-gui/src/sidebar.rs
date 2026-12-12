@@ -17,6 +17,9 @@ pub(crate) use paint::{
 };
 use paint::{row_button, search_field};
 
+/// Fills in the context menu of one file row.
+pub(crate) type RowMenu<'a> = dyn FnMut(&mut Ui, &FileChange) + 'a;
+
 const ROW_HEIGHT: f32 = 24.0;
 
 #[derive(Default)]
@@ -127,7 +130,7 @@ impl FileTree {
         filter: &mut String,
         selected: Option<&GitPath>,
         theme: bool,
-        mut menu: Option<&mut dyn FnMut(&mut Ui, &FileChange)>,
+        mut menu: Option<&mut RowMenu>,
     ) -> Option<usize> {
         search_field(ui, filter);
         self.rows(filter);
