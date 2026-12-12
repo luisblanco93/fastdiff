@@ -4,6 +4,10 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 
 ## [Unreleased]
 
+### Fixed
+
+- Double-clicking to select a line no longer needs two very quick clicks, and an extra quick click no longer clears the selection.
+
 ## [1.4.2] - 2026-12-09
 
 ### Added
