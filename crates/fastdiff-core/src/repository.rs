@@ -21,6 +21,7 @@ mod pull_request;
 mod pull_request_copy;
 mod reflog;
 mod reflog_snapshot;
+mod review_threads;
 mod unpushed;
 mod watch;
 

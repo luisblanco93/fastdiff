@@ -4,6 +4,7 @@ pub mod fallback_fonts;
 pub mod highlight;
 pub mod presentation;
 pub mod render;
+pub mod review_comments;
 pub mod settings;
 pub mod sidebar;
 pub mod state;

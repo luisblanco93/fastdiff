@@ -97,6 +97,7 @@ pub(super) fn fixture() -> ReviewTab {
         full_available: true,
         notice: None,
         pull_request: None,
+        review: Default::default(),
         worker: None,
         foreground: true,
         generation: 7,

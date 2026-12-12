@@ -146,6 +146,7 @@ fn event_summary(event: &Event) -> String {
         }
         Event::Notice { generation, .. } => format!("Notice(generation={generation})"),
         Event::PullRequest { generation, .. } => format!("PullRequest(generation={generation})"),
+        Event::ReviewThreads(review) => format!("ReviewThreads({})", review.threads.len()),
         Event::DocumentPath { generation, .. } => format!("DocumentPath(generation={generation})"),
         Event::Availability {
             generation,

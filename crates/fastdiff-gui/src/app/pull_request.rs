@@ -220,15 +220,22 @@ pub(super) fn status_entry(ui: &mut Ui, text: &str) {
 }
 
 /// Two rows above the path: the glyph, number, state and title, then who wants what merged where.
-pub(super) fn show_header(tab: &ReviewTab, ui: &mut Ui) {
+/// Returns which way to move when a review thread arrow was pressed.
+pub(super) fn show_header(tab: &ReviewTab, ui: &mut Ui) -> Option<bool> {
     let (Some(number), Some(info)) = (tab.pull_request_number(), tab.pull_request.as_ref()) else {
         if let Some(number) = tab.pull_request_number() {
-            header_title_row(ui, number, None, None);
+            header_title_row(ui, number, None, None, None);
             ui.separator();
         }
-        return;
+        return None;
     };
-    header_title_row(ui, number, info.title.as_deref(), info.state.as_deref());
+    let step = header_title_row(
+        ui,
+        number,
+        info.title.as_deref(),
+        info.state.as_deref(),
+        Some(&tab.review),
+    );
     let parts = sentence_parts(info);
     if !parts.is_empty() {
         let mut job = egui::text::LayoutJob::default();
@@ -248,10 +255,17 @@ pub(super) fn show_header(tab: &ReviewTab, ui: &mut Ui) {
             .on_hover_text(sentence(info));
     }
     ui.separator();
+    step
 }
 
 /// The glyph, `#n` and the state badge keep their size; the title takes the rest and truncates.
-fn header_title_row(ui: &mut Ui, number: u64, title: Option<&str>, state: Option<&str>) {
+fn header_title_row(
+    ui: &mut Ui,
+    number: u64,
+    title: Option<&str>,
+    state: Option<&str>,
+    review: Option<&super::review_comments::Review>,
+) -> Option<bool> {
     let left = Layout::left_to_right(Align::Center).with_main_align(Align::Min);
     ui.allocate_ui_with_layout(vec2(ui.available_width(), ROW_HEIGHT), left, |ui| {
         let (slot, _) = ui.allocate_exact_size(vec2(GLYPH_SIZE, ROW_HEIGHT), Sense::hover());
@@ -265,9 +279,17 @@ fn header_title_row(ui: &mut Ui, number: u64, title: Option<&str>, state: Option
             state_badge(ui, state);
         }
         let title = title.unwrap_or("Pull request");
-        ui.add(egui::Label::new(RichText::new(title).strong()).truncate())
-            .on_hover_text(title);
-    });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let step = review.and_then(|review| review.header_controls(ui));
+            ui.with_layout(left, |ui| {
+                ui.add(egui::Label::new(RichText::new(title).strong()).truncate())
+                    .on_hover_text(title);
+            });
+            step
+        })
+        .inner
+    })
+    .inner
 }
 
 /// The state as a GitHub-style pill: a fully rounded fill in the state's color, the state's

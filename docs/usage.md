@@ -42,6 +42,7 @@ On macOS, every <kbd>Ctrl</kbd> shortcut below uses <kbd>Cmd</kbd> instead; Help
 | Ctrl+V outside text fields | Open a copied pull request link |
 | Alt+Up / Alt+Down | Previous / next file |
 | Ctrl+Up / Ctrl+Down | Previous / next hunk |
+| Ctrl+Shift+Up / Ctrl+Shift+Down | Previous / next review thread |
 | Up / Down / Left / Right | Scroll active document / diff pane |
 | Ctrl+- / Ctrl++ | Decrease / increase font size |
 | Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 | All / Unstaged / Staged / Unpushed |
@@ -68,7 +69,7 @@ Opening another repository adds a tab. Closing the application ends owned helper
 
 `dff --pr 123` and `dff https://github.com/owner/repo/pull/123` open a GitHub pull request in its own tab. The link may end in `/files`, `/commits`, or `/checks`, or carry a query or fragment. `--pr` uses the remote named `origin` of the repository it is run in. A link uses a remote of the local clone that points to the same GitHub repository (HTTPS, `git@github.com:`, or `ssh://`); when that clone has none, or the folder is not a Git repository at all, fastdiff opens the pull request from a private copy instead (see below). Other local clones are not searched for. Pass a folder to choose the clone: `dff ../clone --pr 123`. `--pr` and links cannot be combined with `--file`, `--view`, or `--document`.
 
-The tab lists the files the pull request changes, compared with the merge base of its target branch, and shows each diff like the Unpushed view under a **Pull request** label. It is read-only and has no review comments. A selected Markdown file shows one **Preview** button in the path row: it renders the file as the pull request has it, read from the pull request's head commit and not from your working tree, and pressing it again, Ctrl+Shift+V, **Side by side**, or **Unified** returns to the diff. When the pull request deletes the file, Preview is disabled. Search shows the source of the previewed file, F5 reads the preview again from the refreshed head, and selecting another file opens its diff, so Preview is off again. Links in the preview do nothing. Reflog and Source are left out, and the toolbar shows only search and one selected **PR #123** button with the pull request glyph (it does nothing when clicked); the Git view buttons are left out. The tab shows the same glyph instead of a folder and is named `#123`, with the title when known; hover it for `Pull request #123: title`. The status bar shows the glyph and the source branch instead of the local branch.
+The tab lists the files the pull request changes, compared with the merge base of its target branch, and shows each diff like the Unpushed view under a **Pull request** label. It is read-only. A selected Markdown file shows one **Preview** button in the path row: it renders the file as the pull request has it, read from the pull request's head commit and not from your working tree, and pressing it again, Ctrl+Shift+V, **Side by side**, or **Unified** returns to the diff. When the pull request deletes the file, Preview is disabled. Search shows the source of the previewed file, F5 reads the preview again from the refreshed head, and selecting another file opens its diff, so Preview is off again. Links in the preview do nothing. Reflog and Source are left out, and the toolbar shows only search and one selected **PR #123** button with the pull request glyph (it does nothing when clicked); the Git view buttons are left out. The tab shows the same glyph instead of a folder and is named `#123`, with the title when known; hover it for `Pull request #123: title`. The status bar shows the glyph and the source branch instead of the local branch.
 
 A header above the changes has two rows. The first shows the glyph, the number, the state (Open, Draft, Merged, or Closed) in a filled pill like GitHub's (a white glyph and word on green, purple, red, or gray), and then the title. The second says what the pull request does: `octo wants to merge fix into main`, `octo merged fix into main`, or `octo wanted to merge fix into main`, or just `fix into main` when the author is unknown. Without `gh` it says `Compared with main (default branch)` instead. The pill's colors follow GitHub's: green for open, purple for merged, red for closed, and gray for draft.
 
@@ -79,6 +80,18 @@ git for-each-ref --format='delete %(refname)' refs/fastdiff/ | git update-ref --
 ```
 
 With the GitHub CLI (`gh`) installed and signed in, fastdiff reads the target branch, title, author, and state from `gh pr view`. Without it the tab is named `#123`, compares against the remote's default branch, and shows a notice: a pull request that targets another branch may then list extra changes. A fetch that fails (offline, no access, no such pull request) opens the tab with an explanatory notice. Git runs without prompts, so credentials must come from a credential helper or an SSH agent, and a fetch or `gh` call that takes longer than 180 seconds is stopped with a notice. Opening a pull request needs Git 2.29 or newer, because the fetch uses `--no-write-fetch-head`. A merged pull request whose commits are already part of its target branch can list no changes.
+
+### Review comments
+
+Review comments show as cards under the line they are about. They load from GitHub shortly after the files, and again when you press F5. This needs the GitHub CLI (`gh`), installed and signed in; without it the header says **Comments unavailable**, with the reason when you point at it, and the diff works as usual.
+
+- **Reading:** replies are indented under the comment they answer, and **Author** marks the person who opened the pull request. Suggested changes show as added lines with a **Copy** button. Mentioned people are links, and an image shows as a link, because fastdiff downloads no images.
+- **Opening and closing:** click the top of a card. Resolved threads start closed. A commented line is never folded away.
+- **Threads without a line in the diff**, because the code has changed since (outdated) or the comment is about the whole file, are in one group above the diff. Outdated ones show the code they were written on.
+- **Finding them:** the number beside a file in the tree counts its unresolved threads, and the header shows the total. Once everything is resolved, both count the resolved ones. The arrows in the header, or Ctrl+Shift+Up and Ctrl+Shift+Down, go to the previous or next thread, also in other files.
+- **Answering:** fastdiff only reads. **Open on GitHub** in the card opens the thread in the browser, where you can reply or resolve it.
+
+**New commits, press F5** means that GitHub has newer commits than the diff, so a card can be on the wrong line until you refresh. Very long discussions are cut: a card says how many replies are only on GitHub, and the header says **Some comments missing** when there are more than 500 threads. The pull request's description, general comments, and review summaries are not shown.
 
 ### Pull requests without a clone
 

@@ -55,6 +55,7 @@ mod reflog;
 #[cfg(test)]
 mod reflog_paging_tests;
 mod repository_identity;
+mod review_comments;
 mod shortcuts;
 mod tab_motion;
 mod tabs;
@@ -123,6 +124,7 @@ pub struct ReviewTab {
     notice: Option<String>,
     /// Known once the pull request's first status arrives.
     pull_request: Option<PullRequestInfo>,
+    review: review_comments::Review,
     worker: Option<Worker>,
     foreground: bool,
     generation: u64,
@@ -167,6 +169,7 @@ impl ReviewTab {
             full_available: true,
             notice: None,
             pull_request: None,
+            review: Default::default(),
             selected: request.file.clone(),
             view: if request.pull_request.is_some() {
                 View::PullRequest
@@ -332,6 +335,12 @@ impl ReviewTab {
                 }
                 Event::PullRequest { generation, info } if generation == self.generation => {
                     self.pull_request = Some(*info);
+                }
+                // Threads belong to the pull request, not to the file that is loading.
+                Event::ReviewThreads(review) => {
+                    let author = self.pull_request.as_ref();
+                    let author = author.and_then(|info| info.author.as_deref());
+                    self.review.accept(*review, author);
                 }
                 Event::Availability {
                     generation,
@@ -1063,7 +1072,10 @@ impl Fastdiff {
         egui::CentralPanel::default().show(context, |ui| {
             let markdown_eligible = tab.markdown_eligible();
             let markdown_path = tab.document_location();
-            pull_request::show_header(tab, ui);
+            if let Some(next) = pull_request::show_header(tab, ui) {
+                tab.navigate_thread(next);
+            }
+            tab.place_threads();
             Self::path_row(tab, ui, &mut self.preferences.unified);
             // The notice explains the changes list, so a whole-file view does not show it.
             if !tab.document_mode
@@ -1456,11 +1468,13 @@ impl Fastdiff {
         let files = Arc::clone(&tab.files);
         let root = tab.root.clone();
         let current = tab.selected.clone();
+        let comments = tab.review.threads_per_file();
         let view = TreeView {
             root: &root,
             files: &files,
             selected: current.as_ref(),
             theme,
+            comments: Some(&comments),
         };
         let selected = tree.show_with_menu(
             ui,

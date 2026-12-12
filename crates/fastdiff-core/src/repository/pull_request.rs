@@ -19,7 +19,7 @@ const NETWORK_TIMEOUT: Duration = Duration::from_secs(180);
 const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const TEXT_LIMIT: usize = 200;
 const EXTRA_CHANGES: &str = "Comparing against the default branch: pull requests that target another branch may show extra changes.";
-const DETAILS_NOTICE: &str = "Pull request details unavailable (the GitHub CLI gh is missing, not signed in, or cannot see this pull request).";
+const DETAILS_NOTICE: &str = "Pull request details and review comments unavailable (the GitHub CLI gh is missing, not signed in, or cannot see this pull request).";
 const NOT_GITHUB_NOTICE: &str = "Pull request details are only available for GitHub remotes.";
 
 /// A failure that is shown as a notice instead of an error, so the tab still opens.
@@ -46,6 +46,12 @@ pub(super) struct Remote {
     is_origin: bool,
     /// `owner/repo` when the remote is a GitHub repository.
     slug: Option<String>,
+}
+
+impl Remote {
+    pub(super) fn into_slug(self) -> Option<String> {
+        self.slug
+    }
 }
 
 #[derive(Deserialize)]
@@ -278,7 +284,11 @@ impl Repository {
     }
 
     /// Reads configured remotes only; no network access.
-    fn pull_request_remote(&self, spec: &PullRequestSpec, cancel: &CancelToken) -> Result<Remote> {
+    pub(super) fn pull_request_remote(
+        &self,
+        spec: &PullRequestSpec,
+        cancel: &CancelToken,
+    ) -> Result<Remote> {
         let remotes = self.remote_urls(cancel)?;
         // A copy is only reachable through its link, never through `--pr`, so its tab must not
         // match a later `--pr 5` from the same folder.
@@ -502,7 +512,7 @@ fn parse_gh_details(json: &[u8], number: u64) -> Option<GhPullRequest> {
 
 /// Text shown in the tab: control characters (including newlines) become spaces and the length
 /// is bounded.
-fn clean(text: &str) -> String {
+pub(super) fn clean(text: &str) -> String {
     let text: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })

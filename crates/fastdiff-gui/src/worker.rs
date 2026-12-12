@@ -13,7 +13,7 @@ use std::{
 use fastdiff_cli::{Backend, OpenRequest, OpenTarget};
 use fastdiff_core::{
     CancelToken, DiffDocument, FileChange, GitPath, PullRequestInfo, ReflogList, ReflogRequest,
-    View,
+    ReviewThreads, View,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -342,6 +342,8 @@ pub(crate) enum Event {
         generation: u64,
         info: Box<PullRequestInfo>,
     },
+    /// Arrives some time after the files; not tied to what is selected.
+    ReviewThreads(Box<ReviewThreads>),
     DocumentPath {
         generation: u64,
         path: String,
@@ -424,6 +426,8 @@ struct Shared {
     pending: Mutex<Pending>,
     events: Mutex<VecDeque<Event>>,
     active: Mutex<CancelToken>,
+    /// Review threads are loading: any request goes first and they start over afterwards.
+    yielding: AtomicBool,
     latest_search_id: AtomicU64,
     foreground: AtomicBool,
     stopped: AtomicBool,
@@ -446,6 +450,7 @@ impl Worker {
             pending: Mutex::new(Pending::default()),
             events: Mutex::new(VecDeque::new()),
             active: Mutex::new(token.clone()),
+            yielding: AtomicBool::new(false),
             latest_search_id: AtomicU64::new(0),
             foreground: AtomicBool::new(true),
             stopped: AtomicBool::new(false),
@@ -469,6 +474,7 @@ impl Worker {
             pending: Mutex::new(Pending::default()),
             events: Mutex::new(VecDeque::new()),
             active: Mutex::new(CancelToken::default()),
+            yielding: AtomicBool::new(false),
             latest_search_id: AtomicU64::new(0),
             foreground: AtomicBool::new(true),
             stopped: AtomicBool::new(false),
@@ -566,6 +572,9 @@ impl Worker {
 
     fn submit(&self, command: Command) {
         if let Ok(mut pending) = self.shared.pending.lock() {
+            if self.shared.yielding.load(Ordering::Acquire) {
+                self.cancel();
+            }
             if matches!(command, Command::Reflog { .. }) {
                 pending.reflog = Some(command);
             } else if matches!(command, Command::ReflogMore { .. }) {
@@ -614,6 +623,9 @@ impl Drop for Worker {
 
 /// Latest point at which a deferred watcher is built when no diff was requested.
 const WATCHER_DEFER_LIMIT: Duration = Duration::from_millis(1500);
+
+/// How long the worker stays free for the first diff before it loads review threads.
+const REVIEW_THREADS_DELAY: Duration = Duration::from_millis(200);
 
 /// A deferred watcher is built once the first diff is shown, or at the deadline (counted from
 /// the first published status) when none is.
@@ -716,6 +728,7 @@ fn run_with_discovery(
     let mut prepared_cache = PreparedCache::default();
     let mut reflog = ReflogState::default();
     let mut next_reflog_poll = Instant::now();
+    let mut review_threads_due: Option<Instant> = None;
     while !shared.stopped.load(Ordering::Acquire) {
         if shared.foreground.load(Ordering::Acquire) {
             let _ = receiver.recv_timeout(Duration::from_millis(50));
@@ -1141,6 +1154,26 @@ fn run_with_discovery(
         if backend.needs_reconnect() {
             continue;
         }
+        if let Some(spec) = &pull_request
+            && review_threads_due.is_some_and(|at| Instant::now() >= at)
+            && let Some(token) = activate_yielding(&shared)
+        {
+            let result = backend.review_threads(spec, &token);
+            shared.yielding.store(false, Ordering::Release);
+            if token.is_cancelled() {
+                review_threads_due = Some(Instant::now() + REVIEW_THREADS_DELAY);
+                continue;
+            }
+            review_threads_due = None;
+            let review = result.unwrap_or_else(|error| ReviewThreads {
+                unavailable: Some(error.to_string()),
+                ..ReviewThreads::default()
+            });
+            emit(&shared, &context, Event::ReviewThreads(Box::new(review)));
+            if backend.needs_reconnect() {
+                continue;
+            }
+        }
         if Instant::now() >= next_poll || dirty.is_some_and(|at| Instant::now() >= at) {
             let now = Instant::now();
             git_owed |= explicit_refresh || dirty.is_some_and(|at| now >= at);
@@ -1311,6 +1344,9 @@ fn run_with_discovery(
                             },
                         );
                         explicit_refresh = false;
+                        if pull_request.is_some() {
+                            review_threads_due = Some(Instant::now() + REVIEW_THREADS_DELAY);
+                        }
                         git_owed = false;
                         next_git_poll = Instant::now() + DOCUMENT_GIT_POLL;
                         watcher_deadline
@@ -1433,6 +1469,18 @@ fn activate(shared: &Shared) -> Option<CancelToken> {
     Some(token)
 }
 
+/// A token that any new request cancels, or `None` while one is waiting (lock order: pending,
+/// then active).
+fn activate_yielding(shared: &Shared) -> Option<CancelToken> {
+    let pending = shared.pending.lock().ok()?;
+    if pending.work.is_some() || pending.reflog.is_some() || pending.search.is_some() {
+        return None;
+    }
+    let token = activate(shared)?;
+    shared.yielding.store(true, Ordering::Release);
+    Some(token)
+}
+
 fn emit(shared: &Shared, context: &egui::Context, event: Event) {
     drop(queue_event(shared, context, event));
 }
@@ -1450,11 +1498,15 @@ fn queue_event(shared: &Shared, context: &egui::Context, event: Event) -> Option
         let retired = if let Some(index) = duplicate_error {
             events.remove(index)
         } else if events.len() >= 16 {
-            // Cached reflog pages must survive ordinary polling until the UI drains them.
+            // Reflog pages and review threads are sent once, so they must survive ordinary
+            // polling until the UI drains them.
             let index = events
                 .iter()
                 .position(|queued| {
-                    !matches!(queued, Event::Reflog { .. } | Event::ReflogError { .. })
+                    !matches!(
+                        queued,
+                        Event::Reflog { .. } | Event::ReflogError { .. } | Event::ReviewThreads(_)
+                    )
                 })
                 .unwrap_or(0);
             events.remove(index)
@@ -1695,6 +1747,7 @@ mod tests {
             pending: Mutex::new(Pending::default()),
             events: Mutex::new(VecDeque::new()),
             active: Mutex::new(CancelToken::default()),
+            yielding: AtomicBool::new(false),
             latest_search_id: AtomicU64::new(0),
             foreground: AtomicBool::new(true),
             stopped: AtomicBool::new(false),
@@ -2109,6 +2162,7 @@ mod tests {
             pending: Mutex::new(Pending::default()),
             events: Mutex::new(VecDeque::new()),
             active: Mutex::new(CancelToken::default()),
+            yielding: AtomicBool::new(false),
             latest_search_id: AtomicU64::new(0),
             foreground: AtomicBool::new(true),
             stopped: AtomicBool::new(false),
@@ -2183,6 +2237,7 @@ mod tests {
             pending: Mutex::new(Pending::default()),
             events: Mutex::new(VecDeque::new()),
             active: Mutex::new(CancelToken::default()),
+            yielding: AtomicBool::new(false),
             latest_search_id: AtomicU64::new(0),
             foreground: AtomicBool::new(true),
             stopped: AtomicBool::new(false),
@@ -2372,6 +2427,7 @@ mod tests {
             }),
             events: Mutex::new(VecDeque::new()),
             active: Mutex::new(CancelToken::default()),
+            yielding: AtomicBool::new(false),
             latest_search_id: AtomicU64::new(0),
             foreground: AtomicBool::new(true),
             stopped: AtomicBool::new(false),
