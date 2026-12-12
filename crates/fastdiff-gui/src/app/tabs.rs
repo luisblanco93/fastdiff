@@ -1,6 +1,7 @@
 //! The repository tab strip: identity tabs, their close controls and the window-wide controls beside them.
 use super::tab_motion::{self, TabMotion};
 use super::{Fastdiff, ReviewTab, theme_menu};
+use crate::settings::step_zoom;
 use fastdiff_cli::OpenTarget;
 
 const TAB_ROW_HEIGHT: f32 = 32.0;
@@ -558,7 +559,7 @@ impl Fastdiff {
             .on_hover_text("Scale the whole interface")
             .clicked()
         {
-            ui.ctx().set_zoom_factor((zoom - 0.1).clamp(0.75, 2.0));
+            ui.ctx().set_zoom_factor(step_zoom(zoom, false));
         }
         ui.small(format!("{:.0}%", zoom * 100.0));
         if ui
@@ -566,7 +567,7 @@ impl Fastdiff {
             .on_hover_text("Scale the whole interface")
             .clicked()
         {
-            ui.ctx().set_zoom_factor((zoom + 0.1).clamp(0.75, 2.0));
+            ui.ctx().set_zoom_factor(step_zoom(zoom, true));
         }
         appearance.show_menu(ui);
         if ui.small_button("Help").clicked() {
