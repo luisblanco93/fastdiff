@@ -59,7 +59,7 @@ fn bounded_frames_roundtrip_and_reject_truncation() {
     assert_eq!(restored.repository, "/repo");
     assert!(read_frame::<_, OpenRequest>(&mut Cursor::new(&bytes[..bytes.len() - 1])).is_err());
     assert!(read_frame::<_, OpenRequest>(&mut Cursor::new(u32::MAX.to_le_bytes())).is_err());
-    assert_eq!(PROTOCOL_VERSION, 5);
+    assert_eq!(PROTOCOL_VERSION, 6);
 }
 
 #[test]

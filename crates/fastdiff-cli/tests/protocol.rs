@@ -1072,5 +1072,86 @@ fn reflog_paging_protocol_serializes_full_boundary_and_rejects_extra_request_fie
         serde_json::from_str::<HelperRequest>(r#"{"type":"reflog_snapshot"}"#).unwrap(),
         HelperRequest::ReflogSnapshot
     ));
-    assert_eq!(PROTOCOL_VERSION, 5);
+    assert_eq!(PROTOCOL_VERSION, 6);
+}
+
+#[test]
+fn real_helper_round_trips_a_nearly_full_image_and_reports_limits_per_request() {
+    use fastdiff_core::ImageSource;
+    let directory = repository();
+    git(directory.path(), &["config", "user.name", "Diff test"]);
+    git(
+        directory.path(),
+        &["config", "user.email", "diff@example.invalid"],
+    );
+    let picture = |fill: u8, length: usize| {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0".to_vec();
+        bytes.resize(length, fill);
+        bytes
+    };
+    let (before, after) = (picture(1, 64), picture(7, 10 * 1024 * 1024 - 5));
+    fs::write(directory.path().join("big.png"), &before).unwrap();
+    git(directory.path(), &["add", "big.png"]);
+    git(directory.path(), &["commit", "-qm", "picture"]);
+    fs::write(directory.path().join("big.png"), &after).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("elsewhere.png"), &before).unwrap();
+    let client = HelperClient::spawn(
+        std::path::Path::new(env!("CARGO_BIN_EXE_fastdiff")),
+        directory.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let cancel = CancelToken::default();
+    let files = client.status(View::All, &cancel).unwrap();
+    let file = files
+        .iter()
+        .find(|f| f.path.display() == "big.png")
+        .unwrap();
+    let document = client.diff(file, View::All, &cancel).unwrap();
+    let sides = document.comparisons[0].images.clone().unwrap();
+    let read = |source: &Option<ImageSource>| client.image(source.as_ref().unwrap(), &cancel);
+    assert_eq!(read(&sides.before).unwrap().bytes, before);
+    let data = read(&sides.after).unwrap();
+    assert_eq!((data.bytes == after, data.path), (true, None));
+    // A file source needs no repository and reports the canonical path.
+    let elsewhere = outside.path().join("elsewhere.png");
+    let source = ImageSource::File {
+        path: elsewhere.to_string_lossy().into_owned(),
+    };
+    let data = client.image(&source, &cancel).unwrap();
+    assert_eq!(data.bytes, before);
+    assert_eq!(
+        std::path::PathBuf::from(data.path.unwrap()),
+        elsewhere.canonicalize().unwrap()
+    );
+    // One failing request does not poison the connection.
+    let missing = ImageSource::File {
+        path: outside
+            .path()
+            .join("missing.png")
+            .to_string_lossy()
+            .into_owned(),
+    };
+    assert!(client.image(&missing, &cancel).is_err());
+    fs::write(
+        directory.path().join("big.png"),
+        picture(7, 10 * 1024 * 1024 + 1),
+    )
+    .unwrap();
+    let error = read(&sides.after).unwrap_err().to_string();
+    assert!(error.contains("10 MiB"), "{error}");
+    assert_eq!(read(&sides.before).unwrap().bytes, before);
+    // The native document backend reads the same file without a repository.
+    let request = fastdiff_cli::OpenRequest {
+        target: fastdiff_cli::OpenTarget::Document,
+        repository: elsewhere.to_string_lossy().into_owned(),
+        file: None,
+        view: View::All,
+        wsl: None,
+        theme: false,
+        color_theme: None,
+    };
+    let backend = fastdiff_cli::Backend::discover(&request).unwrap();
+    assert!(!backend.has_repository());
+    assert_eq!(backend.image(&source, &cancel).unwrap().bytes, before);
 }

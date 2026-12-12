@@ -1046,6 +1046,7 @@ dependencies = [
 name = "fastdiff-cli"
 version = "1.4.2"
 dependencies = [
+ "base64",
  "fastdiff-core",
  "fs2",
  "interprocess",
