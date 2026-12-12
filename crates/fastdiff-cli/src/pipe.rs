@@ -9,6 +9,10 @@ use std::{
     time::Duration,
 };
 
+/// A nonblocking Windows pipe accepts nothing when a write exceeds its free space, unless a reader
+/// is already blocked in a read; our readers poll instead. 4 KiB fits the smallest default pipe.
+const WINDOWS_WRITE_CHUNK: usize = 4096;
+
 pub(crate) struct CancellablePipe<T> {
     inner: T,
     stop: Arc<AtomicBool>,
@@ -55,7 +59,11 @@ impl<T> CancellablePipe<T> {
             match operation(&mut self.inner) {
                 Err(error)
                     if error.kind() == io::ErrorKind::WouldBlock
-                        || cfg!(windows) && error.raw_os_error() == Some(232) =>
+                        // 232 is ERROR_NO_DATA. WriteZero comes from a buffered writer such as Stdout
+                        // flushing into a full pipe; it keeps the bytes it could not write.
+                        || cfg!(windows)
+                            && (error.raw_os_error() == Some(232)
+                                || error.kind() == io::ErrorKind::WriteZero) =>
                 {
                     thread::sleep(Duration::from_millis(5))
                 }
@@ -121,6 +129,11 @@ pub(crate) fn reader<T: Read + std::os::windows::io::AsRawHandle>(
 }
 impl<T: Write> Write for CancellablePipe<T> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        let buffer = if cfg!(windows) {
+            &buffer[..buffer.len().min(WINDOWS_WRITE_CHUNK)]
+        } else {
+            buffer
+        };
         self.retry(|inner| match inner.write(buffer) {
             Ok(0) if !buffer.is_empty() => Err(io::ErrorKind::WouldBlock.into()),
             result => result,
@@ -163,4 +176,26 @@ pub(crate) fn nonblocking(pipe: &impl std::os::windows::io::AsRawHandle) -> io::
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// `Stdout` buffers like `LineWriter`, so the short tail reaches a full pipe through `flush`.
+    #[test]
+    fn message_larger_than_the_pipe_reaches_a_polling_reader() {
+        let (output, input) = io::pipe().unwrap();
+        nonblocking(&input).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut writer = CancellablePipe::writer(io::LineWriter::new(input), stop.clone());
+        let mut reader = reader(output, stop).unwrap();
+        let message: Vec<u8> = (b'a'..=b'z').cycle().take(1024 * 1024 + 100).collect();
+        let mut received = vec![0; message.len()];
+        let receiver = thread::spawn(move || reader.read_exact(&mut received).map(|()| received));
+        writer.write_all(&message).unwrap();
+        writer.flush().unwrap();
+        drop(writer); // A lost byte then fails the read instead of blocking it.
+        assert!(receiver.join().unwrap().unwrap() == message);
+    }
 }

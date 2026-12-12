@@ -1837,6 +1837,8 @@ fn pull_request_fetches_into_private_refs_and_refreshes() {
     // What Git returns for paths that are not plain files of the commit.
     git(root, &["checkout", "-q", "-b", "odd-paths"]);
     write(root, "dir/inner", "inner\n");
+    // Windows does not allow a colon in a file name.
+    #[cfg(unix)]
     write(root, "a:b", "colon\n");
     write(root, "x^", "caret\n");
     #[cfg(unix)]
@@ -1855,6 +1857,7 @@ fn pull_request_fetches_into_private_refs_and_refreshes() {
     assert!(read("dir/").is_err());
     // Revision syntax characters in a name are part of the name, not an operator.
     assert_eq!(read("x^").unwrap(), "caret\n");
+    #[cfg(unix)]
     assert_eq!(read("a:b").unwrap(), "colon\n");
     assert!(read("missing^").is_err());
     // A symlink reads as the text of its target path.
