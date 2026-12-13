@@ -21,7 +21,9 @@ const DECODE_ALLOC_BYTES: u64 = 512 * 1024 * 1024;
 /// Longest side kept for a single picture and for each picture of a comparison.
 const SINGLE_SIDE: u32 = 4096;
 const COMPARISON_SIDE: u32 = 2048;
-const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/v1";
+pub(super) const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/v1";
+pub(super) const LFS_MESSAGE: &str =
+    "This file is a Git LFS pointer, not the image. Run git lfs pull.";
 
 /// A decoded picture on the GPU, with the facts of the original shown in its caption.
 pub struct LoadedImage {
@@ -240,7 +242,7 @@ pub(super) fn single_document(
     prepared
 }
 
-fn decode_to_content(
+pub(super) fn decode_to_content(
     bytes: &[u8],
     name: &str,
     long_side: u32,
@@ -265,7 +267,7 @@ fn decode(bytes: &[u8], long_side: u32) -> Result<Decoded, String> {
         return Err(IMAGE_TOO_LARGE.into());
     }
     if bytes.starts_with(LFS_POINTER) {
-        return Err("This file is a Git LFS pointer, not the image. Run git lfs pull.".into());
+        return Err(LFS_MESSAGE.into());
     }
     let unsupported = || "This image is damaged or in an unsupported format".to_owned();
     let mut reader = ImageReader::new(Cursor::new(bytes))

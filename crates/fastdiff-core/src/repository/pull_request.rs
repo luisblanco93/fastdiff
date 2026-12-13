@@ -360,7 +360,7 @@ impl Repository {
 
     /// A Git command for the network. Its overrides keep it from running hooks or background
     /// maintenance in the repository; a copy also never opens a credential window.
-    fn network_command(&self) -> Command {
+    pub(super) fn network_command(&self) -> Command {
         let mut command = git_command(&self.root);
         command
             .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c"])

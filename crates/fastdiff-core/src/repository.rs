@@ -709,11 +709,8 @@ impl Repository {
         path: &GitPath,
         cancel: &CancelToken,
     ) -> Result<TextDocument> {
-        validate_commit_id(commit)?;
+        let spec = committed_spec(commit, path)?;
         let relative = path.relative_path()?;
-        let spec = GitPath([format!("{commit}:").as_bytes(), path.0.as_slice()].concat())
-            .to_path_buf()?
-            .into_os_string();
         let mut command = git_command(&self.root);
         command.args(["cat-file", "blob"]).arg(spec);
         let output = match run(command, MAX_SOURCE_BYTES, cancel) {
@@ -872,6 +869,18 @@ fn parse_reflog_entries(bytes: &[u8], cancel: &CancelToken) -> Result<Vec<Reflog
             })
         })
         .collect()
+}
+
+/// `<commit>:<path>`, which Git reads as one file of a commit. Both parts cross the helper
+/// boundary: only a full object ID, never revision syntax, and only a path inside the repository.
+fn committed_spec(commit: &str, path: &GitPath) -> Result<std::ffi::OsString> {
+    validate_commit_id(commit)?;
+    path.relative_path()?;
+    Ok(
+        GitPath([format!("{commit}:").as_bytes(), path.0.as_slice()].concat())
+            .to_path_buf()?
+            .into_os_string(),
+    )
 }
 
 fn validate_commit_id(id: &str) -> Result<()> {

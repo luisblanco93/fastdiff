@@ -27,7 +27,7 @@ pub(crate) struct MarkdownBlock {
 }
 
 /// Same extensions egui_commonmark enables, so the split agrees with how blocks are drawn.
-fn parser_options() -> Options {
+pub(super) fn parser_options() -> Options {
     Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_STRIKETHROUGH

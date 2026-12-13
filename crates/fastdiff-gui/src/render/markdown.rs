@@ -1,10 +1,14 @@
 //! Rendered Markdown preview for full-file documents.
 //!
 //! The text comes from rows the GUI already received, so no helper protocol change is needed and
-//! nothing here reads files or the network. Images degrade because no file or HTTP loader exists.
+//! nothing here reads files or the network. Local images are the ones the worker already loaded;
+//! any other image is a placeholder, because no file or HTTP loader exists.
 
 use super::markdown_blocks::{BlockKind, MarkdownBlock};
 use super::markdown_front_matter::{self, Row, split_document};
+use super::markdown_images::{
+    PREVIEW_SCHEME, PreviewImages, PreviewLoader, has_local_tags, show_html,
+};
 use crate::worker::PreparedDocument;
 use egui::layers::ShapeIdx;
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
@@ -171,6 +175,40 @@ pub(super) fn take_local_link(
     local
 }
 
+/// Draws Markdown with the local images that are loaded. HTML stays plain text, as the viewer
+/// draws it, except in a block with local images, which `show_html` takes over.
+fn show_block(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str) {
+    let viewer = CommonMarkViewer::new().default_implicit_uri_scheme(PREVIEW_SCHEME);
+    if has_local_tags(text) {
+        viewer
+            .render_html_fn(Some(&show_html))
+            .show(ui, cache, text);
+    } else {
+        viewer.show(ui, cache, text);
+    }
+}
+
+/// The text of a full-file document.
+pub(crate) fn document_text(document: &PreparedDocument) -> String {
+    document_rows(document)
+        .iter()
+        .map(|row| row.right.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn document_rows(document: &PreparedDocument) -> &[fastdiff_core::DiffRow] {
+    let comparison = document.document.comparisons.first();
+    comparison.map_or(&[], |comparison| comparison.rows.as_slice())
+}
+
+/// The text of a full-file document, or `None` above the size the preview renders.
+pub(crate) fn render_text(document: &PreparedDocument) -> Option<String> {
+    let rows = document_rows(document);
+    let bytes = rows.iter().map(|row| row.right.len() + 1).sum::<usize>();
+    fits_render_limit(bytes).then(|| document_text(document))
+}
+
 /// Draws one table in its own horizontal scroll area, so a table wider than the column scrolls
 /// instead of running past the window edge.
 fn show_table(
@@ -188,7 +226,7 @@ fn show_table(
                     ..egui::Margin::ZERO
                 })
                 .show(ui, |ui| {
-                    CommonMarkViewer::new().show(ui, cache, text);
+                    show_block(ui, cache, text);
                 });
         })
 }
@@ -278,7 +316,7 @@ fn show_list(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, body: f
             let line = ui.text_style_height(&egui::TextStyle::Body);
             let spacing = ui.spacing_mut();
             spacing.interact_size.y = spacing.interact_size.y.max(line);
-            CommonMarkViewer::new().show(ui, cache, text);
+            show_block(ui, cache, text);
         });
     lower_bullets(ui, layer, first, drop);
 }
@@ -300,7 +338,7 @@ fn show_heading(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, leve
         {
             font.size = heading_size(level, body);
         }
-        CommonMarkViewer::new().show(ui, cache, text);
+        show_block(ui, cache, text);
     });
     if level <= PREVIEW_UNDERLINED_LEVELS {
         let stroke =
@@ -317,6 +355,8 @@ fn show_heading(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, leve
 pub(crate) enum MarkdownDisplay {
     Rendered,
     Source,
+    /// The file is an SVG, shown as the picture it draws.
+    Picture,
     /// Rendered was requested but the document exceeds the size limit.
     TooLarge,
 }
@@ -330,6 +370,7 @@ pub(crate) struct MarkdownView {
     built_from: Option<Weak<PreparedDocument>>,
     front_matter: Vec<Row>,
     blocks: Vec<MarkdownBlock>,
+    images: Option<Arc<PreviewImages>>,
     too_large: bool,
 }
 
@@ -358,6 +399,7 @@ impl MarkdownView {
     pub(crate) fn clear(&mut self) {
         self.front_matter = Vec::new();
         self.blocks = Vec::new();
+        self.images = None;
         self.built_from = None;
         self.too_large = false;
     }
@@ -367,31 +409,23 @@ impl MarkdownView {
         if self.source || !document.is_document {
             return MarkdownDisplay::Source;
         }
+        if document.is_svg {
+            return MarkdownDisplay::Picture;
+        }
         let current = self
             .built_from
             .as_ref()
             .is_some_and(|built| std::ptr::eq(built.as_ptr(), Arc::as_ptr(document)));
         if !current {
-            let rows = document
-                .document
-                .comparisons
-                .first()
-                .map_or(&[][..], |comparison| comparison.rows.as_slice());
-            let bytes = rows.iter().map(|row| row.right.len() + 1).sum::<usize>();
-            self.too_large = !fits_render_limit(bytes);
-            self.front_matter = Vec::new();
-            self.blocks = Vec::new();
-            if !self.too_large {
-                let mut text = String::with_capacity(bytes);
-                for (index, row) in rows.iter().enumerate() {
-                    if index > 0 {
-                        text.push('\n');
-                    }
-                    text.push_str(&row.right);
-                }
-                (self.front_matter, self.blocks) = split_document(&text);
-            }
+            let text = render_text(document);
+            self.too_large = text.is_none();
+            (self.front_matter, self.blocks) =
+                text.map_or_else(Default::default, |text| split_document(&text));
             self.built_from = Some(Arc::downgrade(document));
+        }
+        // An edited document keeps the pictures of the previous one until its own arrive.
+        if let Some(images) = document.preview_images.get() {
+            self.images = Some(Arc::clone(images));
         }
         if self.too_large {
             MarkdownDisplay::TooLarge
@@ -413,10 +447,12 @@ impl MarkdownView {
         let family = super::markdown_font::preview_font_family(ui.ctx());
         let (body, _, _) = preview_sizes(font_size);
         let (cache, rows, blocks) = (&mut self.cache, &self.front_matter, &self.blocks);
-        egui::ScrollArea::vertical()
+        let context = ui.ctx().clone();
+        let area = egui::ScrollArea::vertical()
             .id_salt(id)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+            .auto_shrink([false, false]);
+        PreviewLoader::with(&context, self.images.clone(), || {
+            area.show(ui, |ui| {
                 // Margin cannot center a column in a wide window, so place the column explicitly.
                 let (left, width) = column_layout(ui.available_width());
                 let origin = ui.available_rect_before_wrap().min + egui::vec2(left, 0.0);
@@ -433,7 +469,7 @@ impl MarkdownView {
                         previous = Some(block.kind);
                         ui.push_id(index, |ui| match block.kind {
                             BlockKind::Prose => {
-                                CommonMarkViewer::new().show(ui, cache, &block.text);
+                                show_block(ui, cache, &block.text);
                             }
                             BlockKind::Table => {
                                 show_table(ui, cache, &block.text);
@@ -448,7 +484,8 @@ impl MarkdownView {
                     }
                     ui.add_space(PREVIEW_VERTICAL_MARGIN);
                 });
-            });
+            })
+        });
         ui.ctx()
             .output_mut(|output| take_local_link(&mut output.commands, first_new))
     }

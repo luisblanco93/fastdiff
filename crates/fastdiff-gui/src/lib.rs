@@ -2,6 +2,7 @@ pub mod app;
 pub mod benchmark;
 pub mod fallback_fonts;
 pub mod highlight;
+pub(crate) mod markdown_links;
 pub mod presentation;
 pub mod render;
 pub mod review_comments;

@@ -5,12 +5,21 @@
 
 /// Path rules for the tab's files: Linux paths for WSL and Linux, Windows paths otherwise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PathStyle {
+pub(crate) enum PathStyle {
     Posix,
     Windows,
 }
 
 impl PathStyle {
+    /// WSL files keep their Linux paths, also when the GUI runs on Windows.
+    pub(crate) fn of_tab(is_wsl: bool) -> Self {
+        if is_wsl || !cfg!(windows) {
+            Self::Posix
+        } else {
+            Self::Windows
+        }
+    }
+
     fn separator(self) -> char {
         match self {
             Self::Posix => '/',
@@ -125,7 +134,7 @@ fn is_unsafe_windows_link(path: &str) -> bool {
 /// `document` is the absolute path of the Markdown file. `root` is its repository's root, which a
 /// link starting with `/` is relative to, as on GitHub, and which such a link cannot leave;
 /// without a repository such a link is an absolute path.
-pub(super) fn resolve(
+pub(crate) fn resolve(
     document: &str,
     root: Option<&str>,
     link: &str,
