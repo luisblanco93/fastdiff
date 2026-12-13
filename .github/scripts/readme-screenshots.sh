@@ -135,6 +135,17 @@ launch README.md
 sleep 2
 snap markdown
 
+# A pull request tab: fastdiff's own merged PR #65, opened from this checkout's origin. The
+# fetch and gh lookups need the network, so wait longer than for a local tab.
+pkill -f fastdiff-gui 2>/dev/null
+sleep 1
+echo "launch: --pr 65" >>"$log"
+(cd "$GITHUB_WORKSPACE" && "$app" --pr 65 "${theme[@]}" >>"$out/app.stdout" 2>>"$out/app.stderr") &
+sleep 30
+keys 'set frontmost of (first process whose name is "fastdiff-gui") to true'
+sleep 2
+snap pull-request
+
 # The reflog view again in three more themes, each picked from the Theme dropdown. Last,
 # because a picked theme is saved and later launches would use it.
 launch . --file src/api.rs

@@ -9,18 +9,25 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   screenshots:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history, so the pull request shot can find its merge base with main.
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@1.90.0
       - name: Build release
         run: cargo build --release --locked -p fastdiff-cli -p fastdiff-gui
       - name: Prepare demo repository
         run: bash .github/scripts/readme-demo-repo.sh "$RUNNER_TEMP/demo"
       - name: Take screenshots
+        env:
+          # gh reads the pull request's title, author, and state for the pull request shot.
+          GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/readme-screenshots.sh "$RUNNER_TEMP/demo/tasks" "$RUNNER_TEMP/shots"
       - uses: actions/upload-artifact@v4
         if: always()
