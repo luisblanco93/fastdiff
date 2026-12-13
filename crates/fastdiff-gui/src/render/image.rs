@@ -43,7 +43,11 @@ pub(crate) fn show(
         .auto_shrink([false, share_with_rows])
         .show(ui, |ui| {
             if document.is_document {
-                ui.add_space(space_above(ui, document, max_height, picture_height));
+                let content = document
+                    .images
+                    .first()
+                    .and_then(|images| images.after.as_ref());
+                ui.add_space(space_above(ui, content, max_height, picture_height));
             }
             for (index, images) in document.images.iter().enumerate() {
                 if images.is_empty() {
@@ -62,18 +66,27 @@ pub(crate) fn show(
         });
 }
 
+/// Show the picture of an SVG file, as a picture file opened by itself is shown.
+pub(crate) fn show_single(ui: &mut egui::Ui, id: impl std::hash::Hash, content: &ImageContent) {
+    let panel_height = ui.available_height();
+    let height = (panel_height - LONE_CHROME_HEIGHT).max(MIN_PICTURE_HEIGHT);
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_space(space_above(ui, Some(content), panel_height, height));
+            item(ui, None, content, height);
+        });
+}
+
 /// The gap that centers a lone picture and its caption in the panel.
 fn space_above(
     ui: &egui::Ui,
-    document: &PreparedDocument,
+    content: Option<&ImageContent>,
     panel_height: f32,
     picture_height: f32,
 ) -> f32 {
-    let Some(ImageContent::Loaded(image)) = document
-        .images
-        .first()
-        .and_then(|images| images.after.as_ref())
-    else {
+    let Some(ImageContent::Loaded(image)) = content else {
         return 0.0;
     };
     let picture = display_size(image, ui.available_width(), picture_height).y;

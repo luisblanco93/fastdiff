@@ -1,7 +1,7 @@
 //! What a pull request tab shows: its name in the tab strip, the toolbar button, the header above
 //! the changes, and the status bar entry.
 use super::ReviewTab;
-use crate::render::markdown::is_markdown_path;
+use super::markdown::has_preview;
 use crate::sidebar::{PullRequestGlyph, pull_request_icon, pull_request_state_icon};
 use crate::theme::PullRequestStateColors;
 use egui::{Align, Layout, Rect, RichText, Sense, Ui, Vec2, vec2};
@@ -54,15 +54,15 @@ impl ReviewTab {
         self.files.iter().find(|file| &file.path == selected)
     }
 
-    /// A Markdown file of the pull request can be previewed rendered.
+    /// A Markdown or SVG file of the pull request can be previewed rendered.
     pub(super) fn pull_request_preview_offered(&self) -> bool {
         self.is_pull_request()
-            && self.selected_change().is_some_and(|file| {
-                file.committed.is_some() && is_markdown_path(&file.path.display())
-            })
+            && self
+                .selected_change()
+                .is_some_and(|file| file.committed.is_some() && has_preview(&file.path.display()))
     }
 
-    /// The head commit and path of the selected Markdown file, unless the pull request deletes it.
+    /// The head commit and path of the selected file, unless the pull request deletes it.
     fn preview_target(&self) -> Option<(String, GitPath)> {
         let file = self
             .selected_change()

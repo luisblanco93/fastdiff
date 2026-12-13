@@ -2,7 +2,7 @@
 use std::{
     collections::VecDeque,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
@@ -19,16 +19,19 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::{
     highlight::{PREVIEW_SUFFIX, Span, highlight, preview_len},
-    render::{DisplayLine, make_lines},
+    render::{DisplayLine, make_lines, markdown_images::PreviewImages},
     sidebar::TreeModel,
 };
 
 mod cache;
 pub(crate) mod image;
 mod memory;
+mod preview_images;
+pub(crate) mod svg;
 mod watch;
 use cache::PreparedCache;
 mod reflog;
+use preview_images::PreviewJob;
 use reflog::ReflogState;
 
 #[cfg(test)]
@@ -80,6 +83,10 @@ pub struct PreparedDocument {
     /// Some picture could not be read; an explicit refresh (F5) reads it again.
     pub(crate) retry_images: bool,
     pub(crate) image_key: Option<image::ImageKey>,
+    /// The picture an SVG file draws, or why it draws none.
+    pub(crate) svg: Option<image::ImageContent>,
+    /// Local images of a Markdown file; set once, after the text is already shown.
+    pub(crate) preview_images: OnceLock<Arc<PreviewImages>>,
 }
 
 impl PreparedDocument {
@@ -137,6 +144,8 @@ impl PreparedDocument {
             images: Vec::new(),
             retry_images: false,
             image_key: None,
+            svg: None,
+            preview_images: OnceLock::new(),
         };
         prepared.side_lines = make_lines(&prepared, false, &Default::default()).into();
         prepared.unified_lines = make_lines(&prepared, true, &Default::default()).into();
@@ -195,10 +204,22 @@ impl PreparedDocument {
             images: Vec::new(),
             retry_images: false,
             image_key: None,
+            svg: None,
+            preview_images: OnceLock::new(),
         };
         prepared.side_lines = make_lines(&prepared, true, &Default::default()).into();
         prepared.unified_lines = Arc::clone(&prepared.side_lines);
         prepared
+    }
+
+    /// A full-file document as the worker shows it: the text of an SVG also becomes a picture.
+    fn from_file(path: String, text: String, context: &egui::Context, token: &CancelToken) -> Self {
+        let svg = (svg::is_svg_path(&path) && !token.is_cancelled())
+            .then(|| svg::draw_to_content(text.as_bytes(), "svg file", context));
+        Self {
+            svg,
+            ..Self::from_text(path, text, token)
+        }
     }
 
     pub fn has_images(&self) -> bool {
@@ -729,6 +750,7 @@ fn run_with_discovery(
     let mut reflog = ReflogState::default();
     let mut next_reflog_poll = Instant::now();
     let mut review_threads_due: Option<Instant> = None;
+    let mut preview: Option<PreviewJob> = None;
     while !shared.stopped.load(Ordering::Acquire) {
         if shared.foreground.load(Ordering::Acquire) {
             let _ = receiver.recv_timeout(Duration::from_millis(50));
@@ -867,11 +889,15 @@ fn run_with_discovery(
                 }
                 match backend.committed_document(&commit, &path, &token) {
                     Ok(text) if !token.is_cancelled() => {
-                        let document =
-                            Arc::new(PreparedDocument::from_text(text.path, text.text, &token));
+                        let path = text.path.clone();
+                        let document = Arc::new(PreparedDocument::from_file(
+                            text.path, text.text, &context, &token,
+                        ));
                         if token.is_cancelled() {
                             continue;
                         }
+                        preview =
+                            PreviewJob::new(&document, &path, Some(commit), request.wsl.is_some());
                         current_document = Some(Arc::clone(&document));
                         emit(
                             &shared,
@@ -1090,6 +1116,20 @@ fn run_with_discovery(
         if backend.needs_reconnect() {
             continue;
         }
+        preview = preview.filter(|job| job.is_for(current_document.as_ref()));
+        if let Some(job) = &mut preview
+            && let Some(token) = activate_if_idle(&shared)
+        {
+            if job.step(&backend, &context, &token) {
+                preview = None;
+            } else {
+                // The next image follows at once instead of after the usual wait.
+                let _ = wake.try_send(());
+            }
+            if backend.needs_reconnect() {
+                continue;
+            }
+        }
         if watcher_due(
             watcher_deferred,
             first_diff_shown,
@@ -1246,8 +1286,11 @@ fn run_with_discovery(
                                     path: text.path.clone(),
                                 },
                             );
+                            let path = text.path.clone();
+                            let mut is_new = false;
                             let document = if let Some(current) = &current_document
                                 && current.is_document
+                                && current.svg.is_some() == svg::is_svg_path(&path)
                                 && current.image_key.is_none()
                                 && current.document.comparisons[0]
                                     .rows
@@ -1258,8 +1301,10 @@ fn run_with_discovery(
                                 Arc::clone(current)
                             } else {
                                 let large = text.text.len() >= memory::TRIM_THRESHOLD_BYTES;
-                                let prepared =
-                                    PreparedDocument::from_text(text.path, text.text, &token);
+                                is_new = true;
+                                let prepared = PreparedDocument::from_file(
+                                    text.path, text.text, &context, &token,
+                                );
                                 if large {
                                     memory::release_freed_memory();
                                 }
@@ -1267,6 +1312,10 @@ fn run_with_discovery(
                             };
                             if token.is_cancelled() {
                                 continue;
+                            }
+                            if is_new {
+                                preview =
+                                    PreviewJob::new(&document, &path, None, request.wsl.is_some());
                             }
                             current_document = Some(Arc::clone(&document));
                             emit(
@@ -1454,6 +1503,16 @@ fn take_pending_job(shared: &Shared, pending: &mut Pending) -> Option<(Command, 
         .or_else(|| pending.work.take())
         .or_else(|| pending.search.take())?;
     Some((command, token))
+}
+
+/// A token for background work, unless a request is waiting. Checked under the `pending` lock, so
+/// a request that arrives later cancels the token.
+fn activate_if_idle(shared: &Shared) -> Option<CancelToken> {
+    let pending = shared.pending.lock().ok()?;
+    if pending.work.is_some() || pending.reflog.is_some() || pending.search.is_some() {
+        return None;
+    }
+    activate(shared)
 }
 
 fn activate(shared: &Shared) -> Option<CancelToken> {
@@ -2005,6 +2064,85 @@ mod tests {
             panic!("Expected missing-file error");
         };
         assert_eq!(generation, 0);
+    }
+
+    #[test]
+    fn markdown_images_load_from_the_repository_the_commit_or_the_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        // The canonical path, as the worker reports it; macOS temporary folders are links.
+        let base = directory.path().canonicalize().unwrap();
+        let root = base.join("repo");
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .current_dir(&root)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        let save = |path: &std::path::Path, width| {
+            ::image::RgbaImage::new(width, 6).save(path).unwrap();
+        };
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>"#;
+        save(&base.join("outside.png"), 5);
+        save(&root.join("logo.png"), 10);
+        std::fs::write(root.join("docs/mark.svg"), svg).unwrap();
+        let text = "![](/logo.png) ![](mark.svg) ![](../../outside.png) ![](missing.png)\n\n\
+                    <p>\n<img src='../logo.png' width=4>\n</p>\n";
+        std::fs::write(root.join("docs/guide.md"), text).unwrap();
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "one"]);
+        let commit = git(&["rev-parse", "HEAD"]);
+        save(&root.join("logo.png"), 20);
+
+        let open = |path: &std::path::Path| {
+            Worker::spawn(
+                OpenRequest {
+                    target: OpenTarget::Document,
+                    repository: path.to_string_lossy().into_owned(),
+                    file: None,
+                    view: View::All,
+                    wsl: None,
+                    theme: false,
+                    color_theme: None,
+                    pull_request: None,
+                },
+                egui::Context::default(),
+            )
+        };
+        let widths = |worker: &Worker, generation| {
+            let Event::Diff { document, .. } = wait_event(
+                worker,
+                generation,
+                |event| matches!(event, Event::Diff { generation: shown, .. } if *shown == generation),
+            ) else {
+                panic!("Expected a document");
+            };
+            let images =
+                test_support::poll_until("preview images", Duration::from_secs(10), |_| {
+                    document.preview_images.get().cloned()
+                })
+                .unwrap();
+            let mut widths = images.values().map(|image| image.width).collect::<Vec<_>>();
+            widths.sort_unstable();
+            widths
+        };
+        let worker = open(&root.join("docs/guide.md"));
+        assert_eq!(widths(&worker, 0), [9, 20, 20], "not the one outside");
+        let path = GitPath(b"docs/guide.md".to_vec());
+        worker.committed_document(1, commit, path);
+        assert_eq!(widths(&worker, 1), [9, 10, 10], "from the commit");
+        drop(worker);
+
+        // Without a repository there is no boundary to keep.
+        let notes = base.join("notes");
+        std::fs::create_dir(&notes).unwrap();
+        std::fs::write(notes.join("a.md"), "![](../outside.png)").unwrap();
+        assert_eq!(widths(&open(&notes.join("a.md")), 0), [5]);
     }
 
     #[test]

@@ -101,6 +101,20 @@ fn copy_downloads_only_changed_contents_and_works_offline_afterwards() {
     );
     assert_eq!(missing, [format!("?{}", kept.trim())]);
 
+    // A preview may show a picture the pull request leaves unchanged: only that is downloaded.
+    let head = git_text(
+        repository.root(),
+        &["rev-parse", "refs/fastdiff/pull/1/head"],
+    );
+    let kept = crate::ImageSource::Committed {
+        commit: head.trim().into(),
+        path: crate::GitPath(b"kept".to_vec()),
+    };
+    assert_eq!(
+        repository.image_bytes(&kept, &cancel).unwrap(),
+        b"unchanged\n"
+    );
+
     fs::remove_dir_all(bare.path()).unwrap();
     let changed = status
         .files

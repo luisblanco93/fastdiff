@@ -1912,7 +1912,7 @@ fn image_sides(comparison: &fastdiff_core::Comparison) -> &fastdiff_core::ImageS
 
 #[test]
 fn image_comparisons_name_both_sides_and_read_them_back_within_limits() {
-    use fastdiff_core::ImageSource::{Blob, Worktree};
+    use fastdiff_core::ImageSource::{Blob, Committed, Worktree};
     let dir = repo();
     let (v1, v2, v3) = (picture(1, 64), picture(2, 80), picture(3, 96));
     fs::write(dir.path().join("logo.png"), &v1).unwrap();
@@ -1982,11 +1982,24 @@ fn image_comparisons_name_both_sides_and_read_them_back_within_limits() {
         let source = fastdiff_core::ImageSource::Blob { id: id.into() };
         assert!(repository.image_bytes(&source, &cancel).is_err(), "{id}");
     }
+    let head = git_text(dir.path(), &["rev-parse", "HEAD"]);
+    let committed = |commit: &str, path: &str| {
+        let source = Committed {
+            commit: commit.into(),
+            path: GitPath(path.as_bytes().to_vec()),
+        };
+        repository.image_bytes(&source, &cancel)
+    };
+    // The commit's version, not the edited one on disk.
+    assert_eq!(committed(&head, "logo.png").unwrap(), v2);
+    assert!(committed("HEAD", "logo.png").is_err());
+    assert!(committed(&head[..12], "logo.png").is_err());
     for path in ["../outside.png", "/etc/passwd", "a/../../b.png"] {
         let source = Worktree {
             path: GitPath(path.as_bytes().to_vec()),
         };
         assert!(repository.image_bytes(&source, &cancel).is_err(), "{path}");
+        assert!(committed(&head, path).is_err(), "{path}");
     }
     #[cfg(unix)]
     {

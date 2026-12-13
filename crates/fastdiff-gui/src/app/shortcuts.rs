@@ -47,7 +47,7 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ),
     ("Ctrl+K Ctrl+T", "Open Theme menu"),
     ("Ctrl+Shift+U", "Toggle unified layout"),
-    ("Ctrl+Shift+V", "Toggle Markdown preview"),
+    ("Ctrl+Shift+V", "Toggle Markdown or SVG preview"),
     ("Ctrl+Shift+K", "Collapse context"),
     ("Ctrl+Shift+C", "Copy path"),
     ("Ctrl+Alt+C", "Copy patch"),

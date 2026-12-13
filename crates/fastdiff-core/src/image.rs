@@ -20,6 +20,8 @@ pub enum ImageSource {
     Blob { id: String },
     /// A repository-relative file in the working tree.
     Worktree { path: GitPath },
+    /// A repository-relative file as stored in a commit, named by its full object ID.
+    Committed { commit: String, path: GitPath },
     /// An arbitrary file that is not read through a repository.
     File { path: String },
 }

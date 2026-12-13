@@ -2,7 +2,11 @@ use super::tests::viewer;
 use super::*;
 use crate::{
     render::markdown::{MARKDOWN_LIMIT_NOTICE, MARKDOWN_RENDER_LIMIT_BYTES, PREVIEW_SIDE_MARGIN},
-    worker::PreparedDocument,
+    render::markdown_images::scan,
+    worker::{
+        PreparedDocument,
+        image::{ImageContent, LoadedImage},
+    },
 };
 use egui_kittest::{
     Harness,
@@ -548,4 +552,97 @@ fn pull_request_markdown_has_one_preview_toggle_that_is_disabled_for_deleted_fil
     harness.state_mut().tabs[0].select_file(2, false);
     harness.run_steps(3);
     assert!(harness.query_by_label("Preview").is_none());
+}
+
+fn picture(context: &egui::Context) -> LoadedImage {
+    let pixels = egui::ColorImage::filled([4, 4], egui::Color32::RED);
+    LoadedImage {
+        texture: context.load_texture("test", pixels, egui::TextureOptions::LINEAR),
+        width: 120,
+        height: 80,
+        bytes: 10,
+    }
+}
+
+/// Where the test picture is drawn, from what is painted.
+fn picture_sizes(
+    harness: &Harness<'static, Fastdiff>,
+    texture: egui::TextureId,
+) -> Vec<egui::Vec2> {
+    fn collect(shape: &egui::Shape, texture: egui::TextureId, found: &mut Vec<egui::Vec2>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes
+                .iter()
+                .for_each(|shape| collect(shape, texture, found)),
+            egui::Shape::Rect(rect) if rect.fill_texture_id() == texture => {
+                found.push(rect.rect.size());
+            }
+            egui::Shape::Mesh(mesh) if mesh.texture_id == texture => {
+                found.push(mesh.calc_bounds().size());
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for clipped in &harness.output().shapes {
+        collect(&clipped.shape, texture, &mut found);
+    }
+    found
+}
+
+#[test]
+fn markdown_preview_draws_loaded_images_and_leaves_the_rest_as_placeholders() {
+    let text = "![a](a.png) ![web](https://x.test/a.png) ![gone](gone.svg)\n\n\
+                - <img src='a.png' width='30'> item\n\n<p>\n<img src='a.png'>\nwords</p>";
+    let mut harness = harness(document_viewer("/d/README.md", text));
+    let image = picture(&harness.ctx);
+    let texture = image.texture.id();
+    assert!(picture_sizes(&harness, texture).is_empty());
+    let images = scan(text)
+        .1
+        .into_iter()
+        .filter(|reference| reference.link == "a.png")
+        .map(|reference| (reference.key, picture(&harness.ctx)))
+        .map(|(key, copy)| {
+            let texture = image.texture.clone();
+            (key, LoadedImage { texture, ..copy })
+        })
+        .collect();
+    let presentation = harness.state().tabs[0].presentation.as_ref().unwrap();
+    assert!(
+        presentation
+            .document
+            .preview_images
+            .set(Arc::new(images))
+            .is_ok()
+    );
+    harness.run();
+    let sizes = picture_sizes(&harness, texture);
+    let own = egui::vec2(120.0, 80.0);
+    assert_eq!(sizes, [own, egui::vec2(30.0, 20.0), own]);
+    assert!(harness.query_by_label_contains("words").is_some());
+}
+
+#[test]
+fn an_svg_file_opens_as_a_picture_and_switches_to_its_source() {
+    let text = "<svg>source</svg>";
+    let mut app = document_viewer("/d/logo.svg", text);
+    let mut prepared =
+        PreparedDocument::from_text("/d/logo.svg".into(), text.into(), &CancelToken::default());
+    prepared.svg = Some(ImageContent::Loaded(picture(&egui::Context::default())));
+    app.tabs[0].presentation = Some(DiffPresentation::new(Arc::new(prepared), false));
+    let mut harness = harness(app);
+    let caption = "120 × 80 · 10 B";
+    assert!(harness.query_by_label(caption).is_some());
+    assert!(harness.query_by_label(text).is_none());
+    harness.get_by_label("Source").click();
+    harness.run();
+    assert!(harness.query_by_label(caption).is_none());
+    assert!(harness.query_by_label(text).is_some());
+    harness.key_press_modifiers(CTRL_SHIFT, egui::Key::V);
+    harness.run();
+    assert!(harness.query_by_label(caption).is_some());
+    // A link named like an SVG whose target is another file shows its text.
+    inject_document(&mut harness, "/d/logo.svg", "# not a drawing");
+    assert!(harness.query_by_label("# not a drawing").is_some());
 }

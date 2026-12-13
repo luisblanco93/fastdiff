@@ -2,7 +2,7 @@ use crate::{
     benchmark::{Benchmark, TabLocus, TabState},
     render::{
         DiffPresentation,
-        markdown::{MARKDOWN_LIMIT_NOTICE, MarkdownDisplay, MarkdownView},
+        markdown::{MARKDOWN_LIMIT_NOTICE, MarkdownDisplay, MarkdownView, is_markdown_path},
     },
     settings::SettingsStore,
     sidebar::{FileTree, TreeView},
@@ -44,7 +44,6 @@ mod highlight;
 #[cfg(test)]
 mod image_tests;
 mod markdown;
-mod markdown_links;
 #[cfg(test)]
 mod markdown_tests;
 mod open_pull_request;
@@ -1140,7 +1139,10 @@ impl Fastdiff {
                         tab.view,
                     ));
                     // A pending benchmark marker is only drawn by the source view.
-                    let display = if markdown_eligible && marker.is_none() {
+                    // A link such as `logo.svg` may lead to a file that is no SVG: show its text.
+                    let drawable = presentation.document.svg.is_some()
+                        || markdown_path.as_deref().is_some_and(is_markdown_path);
+                    let display = if markdown_eligible && drawable && marker.is_none() {
                         tab.markdown.resolve(&presentation.document)
                     } else {
                         MarkdownDisplay::Source
@@ -1148,7 +1150,12 @@ impl Fastdiff {
                     if display == MarkdownDisplay::TooLarge {
                         ui.colored_label(ui.visuals().warn_fg_color, MARKDOWN_LIMIT_NOTICE);
                     }
-                    if display == MarkdownDisplay::Rendered {
+                    if display == MarkdownDisplay::Picture {
+                        if let Some(picture) = &presentation.document.svg {
+                            let id = ("svg", tab.id, &markdown_path);
+                            crate::render::image::show_single(ui, id, picture);
+                        }
+                    } else if display == MarkdownDisplay::Rendered {
                         // The id omits the document, so a reload keeps the scroll position.
                         let link = tab.markdown.show(
                             ui,
