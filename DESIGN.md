@@ -173,8 +173,8 @@ One color per kind of tab, for the active tab's icon and underline, and dimmed t
 - **Tab Blue** (#759FD2, light #4166B8): Pull request.
 
 ### Optional theme palette
-- **Brass** (#BE9A4A): Reflog commit IDs, only with `--theme`.
-- **Lime** (#58EA51): Reflog branch names, only with `--theme`.
+- **Brass** (#BE9A4A): Reflog commit IDs, unless Material icons are turned off.
+- **Lime** (#58EA51): Reflog branch names, unless Material icons are turned off.
 
 ### Named Rules
 **The Diff-Only Hue Rule.** Saturated hue belongs to diff rows, badges, and syntax (and the pull request state pill, the active tab, and review cards). Chrome stays neutral gray so change is the loudest thing on screen.
@@ -233,7 +233,7 @@ Flat by default. Depth comes from 1px hairlines between regions and from tonal f
 
 ## Shapes
 
-Near-square. Controls and focus rings use a 2px radius, tree rows 3px, window and menus 6px. Tabs round only their top corners (4px) and sit on a 2px underline when active. Icons are drawn as simple outlines (folder, document, pull request, plus, disclosure triangle, branch glyph in the status bar only); with `--theme` they become bundled Material icons.
+Near-square. Controls and focus rings use a 2px radius, tree rows 3px, window and menus 6px. Tabs round only their top corners (4px) and sit on a 2px underline when active. Icons are drawn as simple outlines (folder, document, pull request, plus, disclosure triangle, branch glyph in the status bar only); in the tree, folders and known file types use bundled Material icons unless these are turned off in the Theme menu.
 
 ## Components
 

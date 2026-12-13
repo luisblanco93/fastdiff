@@ -68,6 +68,8 @@ pub(super) struct Appearance {
     pub(super) store: SettingsStore,
     /// `--color-theme`: lasts for the window and is never saved.
     pub(super) session: Option<ThemeId>,
+    /// `--theme`: turns Material icons on for the window and is never saved.
+    pub(super) session_icons: bool,
     /// Theme under the pointer or keyboard focus in the open menu.
     pub(super) preview: Option<ThemeId>,
     /// Last painted themes and the system theme they were chosen under.
@@ -112,6 +114,11 @@ impl Appearance {
             },
         );
         self.applied = Some((resolved, system));
+    }
+
+    /// Whether the window shows Material file icons and reflog colors.
+    pub(super) fn icons(&self) -> bool {
+        self.session_icons || self.store.settings().material_icons
     }
 
     fn update(&mut self, change: impl FnOnce(&mut Settings)) {
@@ -210,6 +217,11 @@ impl Appearance {
         }
         if !settings.code_follows_app {
             self.slot_menu_code(ui, settings.code_theme);
+        }
+        let mut icons = self.icons();
+        if ui.checkbox(&mut icons, "Enable Material Icons").changed() {
+            self.session_icons = false;
+            self.update(|settings| settings.material_icons = icons);
         }
     }
 

@@ -1,4 +1,4 @@
-use super::*;
+use super::{theme_menu_tests::icons_off, *};
 use crate::{
     sidebar::TreeModel,
     worker::{
@@ -1776,18 +1776,20 @@ fn reflog_disclosure_fits_zoomed_windows_and_long_file_trees() {
 #[test]
 fn theme_requests_enable_the_whole_window_and_remain_enabled() {
     let mut app = viewer();
+    app.appearance.store = icons_off();
+    assert!(!app.appearance.icons());
     let context = egui::Context::default();
     let mut request = app.tabs[0].request.clone();
     request.theme = true;
     app.open(request.clone(), &context);
-    assert!(app.preferences.theme);
+    assert!(app.appearance.icons());
     assert_eq!(app.tabs.len(), 1);
     request.theme = false;
     app.open(request.clone(), &context);
-    assert!(app.preferences.theme);
+    assert!(app.appearance.icons());
     request.repository = "/another-repo".into();
     app.open(request, &context);
-    assert!(app.preferences.theme);
+    assert!(app.appearance.icons());
     assert_eq!(app.tabs.len(), 2);
 }
 
@@ -1812,9 +1814,9 @@ fn startup_and_ipc_requests_enable_window_theme() {
             server,
             &context,
             Benchmark::new(false),
-            SettingsStore::memory(),
+            icons_off(),
         );
-        assert_eq!(app.preferences.theme, startup_theme);
+        assert_eq!(app.appearance.icons(), startup_theme);
         let forwarded = OpenRequest {
             theme: true,
             ..request
@@ -1822,7 +1824,7 @@ fn startup_and_ipc_requests_enable_window_theme() {
         assert!(fastdiff_cli::forward_at(directory.path(), &forwarded).unwrap());
         poll_until("forwarded window theme", WAIT_LIMIT, |_| {
             app.poll(&context);
-            app.preferences.theme.then_some(())
+            app.appearance.icons().then_some(())
         })
         .unwrap_or_else(|failure| panic!("{failure}"));
         assert_eq!(app.tabs.len(), 1);
@@ -1832,13 +1834,15 @@ fn startup_and_ipc_requests_enable_window_theme() {
 #[test]
 fn theme_on_a_new_tab_applies_to_existing_tabs() {
     let mut app = viewer();
+    app.appearance.store = icons_off();
+    assert!(!app.appearance.icons());
     let request = OpenRequest {
         repository: "/another-repo".into(),
         theme: true,
         ..fixture().request
     };
     app.open(request, &egui::Context::default());
-    assert!(app.preferences.theme);
+    assert!(app.appearance.icons());
     assert_eq!(app.tabs.len(), 2);
 }
 

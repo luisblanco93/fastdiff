@@ -81,7 +81,6 @@ The default **All** view lists each path once and labels its Unpushed, Staged, a
 ```bash
 dff . --view unpushed        # all | unstaged | staged | unpushed
 dff . --file src/main.rs     # open one changed file
-dff . --theme                # Material file icons and colored reflog
 dff . --color-theme dracula  # color theme for this window (see Theme menu)
 ```
 

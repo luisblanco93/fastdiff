@@ -1,6 +1,6 @@
-//! Persistent settings: theme choices and UI zoom, stored as `fastdiff/settings.json` in the
-//! OS config directory. Reads tolerate a missing, corrupt or partly invalid file; writes go
-//! through a background thread so the UI never waits on the disk.
+//! Persistent settings: theme choices, Material icons and UI zoom, stored as
+//! `fastdiff/settings.json` in the OS config directory. Reads tolerate a missing, corrupt or
+//! partly invalid file; writes go through a background thread so the UI never waits on the disk.
 use crate::theme::ThemeId;
 use serde_json::{Map, Value, json};
 use std::{
@@ -23,6 +23,8 @@ pub struct Settings {
     pub light_theme: ThemeId,
     pub code_follows_app: bool,
     pub code_theme: ThemeId,
+    /// Material file icons and reflog colors.
+    pub material_icons: bool,
     pub zoom: f32,
 }
 
@@ -35,6 +37,7 @@ impl Default for Settings {
             light_theme: ThemeId::GithubLight,
             code_follows_app: true,
             code_theme: ThemeId::Fastdiff,
+            material_icons: true,
             zoom: 1.0,
         }
     }
@@ -65,6 +68,7 @@ impl Settings {
             light_theme: theme("light_theme", defaults.light_theme),
             code_follows_app: flag("code_follows_app", defaults.code_follows_app),
             code_theme: theme("code_theme", defaults.code_theme),
+            material_icons: flag("material_icons", defaults.material_icons),
             zoom: fields
                 .get("zoom")
                 .and_then(Value::as_f64)
@@ -82,6 +86,7 @@ impl Settings {
         fields.insert("light_theme".into(), json!(self.light_theme.key()));
         fields.insert("code_follows_app".into(), json!(self.code_follows_app));
         fields.insert("code_theme".into(), json!(self.code_theme.key()));
+        fields.insert("material_icons".into(), json!(self.material_icons));
         fields.insert("zoom".into(), json!(f64::from(clamp_zoom(self.zoom))));
         let mut text = serde_json::to_string_pretty(&Value::Object(fields))
             .expect("settings are plain JSON values");
@@ -300,6 +305,7 @@ mod tests {
             light_theme: ThemeId::GithubLight,
             code_follows_app: false,
             code_theme: ThemeId::CatppuccinMocha,
+            material_icons: false,
             zoom: 1.3,
         }
     }
@@ -317,6 +323,7 @@ mod tests {
         assert_eq!(parsed.dark_theme, Settings::default().dark_theme);
         assert_eq!(parsed.follow_system, Settings::default().follow_system);
         assert_eq!(parsed.zoom, 1.0);
+        assert!(parsed.material_icons, "files without the key keep icons on");
         assert_eq!(Settings::parse(r#"{"zoom":0.1}"#).zoom, MIN_ZOOM);
         assert_eq!(Settings::parse(r#"{"zoom":9}"#).zoom, MAX_ZOOM);
         assert_eq!(Settings::parse(r#"{"zoom":1e999}"#).zoom, 1.0);

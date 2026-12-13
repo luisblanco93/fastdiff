@@ -1,7 +1,6 @@
 #[derive(Debug)]
 pub struct Preferences {
     pub unified: bool,
-    pub theme: bool,
     pub font_size: f32,
 }
 
@@ -9,7 +8,6 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             unified: false,
-            theme: false,
             font_size: 13.0,
         }
     }

@@ -65,7 +65,7 @@ fn ipc_error_backlog_requests_repaints_until_accepted_request_is_delivered() {
         server,
         &context,
         Benchmark::new(false),
-        SettingsStore::memory(),
+        theme_menu_tests::icons_off(),
     );
     drop(app.tabs[0].worker.take());
     for _ in 0..2 {
@@ -95,10 +95,10 @@ fn ipc_error_backlog_requests_repaints_until_accepted_request_is_delivered() {
                 .unwrap()
                 .contains("Could not accept")
         );
-        assert!(!app.preferences.theme);
+        assert!(!app.appearance.icons());
         assert!(context.has_requested_repaint());
     }
     app.poll(&context);
-    assert!(app.preferences.theme);
+    assert!(app.appearance.icons());
     assert_eq!(app.tabs.len(), 1);
 }
