@@ -3,7 +3,10 @@ use super::theme_menu::{Appearance, resolve};
 use super::*;
 use crate::settings::{Settings, SettingsStore};
 use crate::theme::ThemeId;
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
 
 fn following() -> Settings {
     Settings {
@@ -104,6 +107,16 @@ fn resolve_and_title_bar_follow_preview_session_system_and_saved_theme() {
     );
 }
 
+/// Settings saved with Material icons turned off, so only `--theme` can turn them on.
+pub(super) fn icons_off() -> SettingsStore {
+    let mut store = SettingsStore::memory();
+    store.save(Settings {
+        material_icons: false,
+        ..Settings::default()
+    });
+    store
+}
+
 const RADIO: egui::accesskit::Role = egui::accesskit::Role::RadioButton;
 
 fn harness_with_store(store: SettingsStore) -> Harness<'static, Fastdiff> {
@@ -181,4 +194,38 @@ fn chord_opens_the_menu_outside_text_fields_and_a_stray_key_cancels_it() {
     harness.key_press_modifiers(ctrl, egui::Key::K);
     harness.run();
     assert!(harness.state().appearance.chord_started.is_none());
+}
+
+#[test]
+fn material_icons_checkbox_starts_on_saves_and_overrides_the_theme_flag() {
+    const LABEL: &str = "Enable Material Icons";
+    let checked = |harness: &Harness<'static, Fastdiff>| {
+        harness.get_by_label(LABEL).accesskit_node().toggled()
+            == Some(egui::accesskit::Toggled::True)
+    };
+    let mut harness = harness_with_store(SettingsStore::memory());
+    harness.get_by_label("Theme ⏷").click();
+    harness.run();
+    assert!(checked(&harness));
+    harness.get_by_label(LABEL).click();
+    harness.run();
+    assert!(menu_is_open(&harness));
+    assert!(!checked(&harness));
+    let appearance = &harness.state().appearance;
+    assert!(!appearance.icons());
+    assert!(!appearance.store.settings().material_icons);
+    assert_eq!(appearance.store.saves(), 1);
+
+    // `--theme` turns the icons on without saving; unticking wins over it.
+    harness.state_mut().appearance.session_icons = true;
+    harness.run();
+    assert!(checked(&harness));
+    harness.get_by_label(LABEL).click();
+    harness.run();
+    assert!(!harness.state().appearance.icons());
+    assert_eq!(harness.state().appearance.store.saves(), 1);
+    harness.get_by_label(LABEL).click();
+    harness.run();
+    assert!(harness.state().appearance.store.settings().material_icons);
+    assert_eq!(harness.state().appearance.store.saves(), 2);
 }

@@ -687,20 +687,17 @@ impl Fastdiff {
         context.set_zoom_factor(store.settings().zoom);
         crate::render::configure_clicks(context);
         let mut appearance = theme_menu::Appearance::new(store, session_theme(&request));
+        appearance.session_icons = request.theme;
         appearance.apply(context);
         egui_extras::install_image_loaders(context);
         let wake_context = context.clone();
         server.set_wake_callback(move || wake_context.request_repaint());
-        let preferences = Preferences {
-            theme: request.theme,
-            ..Preferences::default()
-        };
         benchmark.accept_request(&request);
         Self {
             tabs: vec![ReviewTab::new(request, context)],
             retired_workers: Vec::new(),
             selected_tab: 0,
-            preferences,
+            preferences: Preferences::default(),
             server: Some(server),
             benchmark,
             help_open: false,
@@ -751,7 +748,7 @@ impl Fastdiff {
 
     fn open(&mut self, request: OpenRequest, context: &egui::Context) {
         self.benchmark.accept_request(&request);
-        self.preferences.theme |= request.theme;
+        self.appearance.session_icons |= request.theme;
         // A later request without the flag keeps the window's override.
         if let Some(theme) = session_theme(&request) {
             self.appearance.session = Some(theme);
@@ -1066,7 +1063,9 @@ impl Fastdiff {
                 .resizable(true)
                 .default_width(260.0_f32.min(maximum_sidebar))
                 .width_range(140.0_f32.min(maximum_sidebar)..=maximum_sidebar)
-                .show(context, |ui| Self::sidebar(tab, ui, self.preferences.theme));
+                .show(context, |ui| {
+                    Self::sidebar(tab, ui, self.appearance.icons())
+                });
         }
         let mut link_request = None;
         egui::CentralPanel::default().show(context, |ui| {

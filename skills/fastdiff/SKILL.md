@@ -10,7 +10,6 @@ dff
 dff /path/to/repository --file 'src/file with spaces.rs' --view staged
 dff notes.txt
 dff . --view unpushed
-dff . --theme
 dff . --color-theme dracula
 ```
 
