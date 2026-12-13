@@ -1,5 +1,6 @@
-//! Loads the local images of a Markdown document after its text is on screen: one per worker
-//! pass, so a request from the UI never waits for more than one image.
+//! Adds the pictures of a preview after its text is on screen: the picture of an SVG file, or the
+//! local images of a Markdown file, one per worker pass, so a request from the UI never waits for
+//! more than one.
 use std::{
     collections::VecDeque,
     sync::Arc,
@@ -13,7 +14,8 @@ use super::{PreparedDocument, image, svg};
 use crate::{
     markdown_links::{PathStyle, resolve},
     render::{
-        markdown::{is_markdown_path, render_text},
+        markdown::{document_text, is_markdown_path, render_text},
+        markdown_front_matter::markdown_body,
         markdown_images::{ImageRef, PreviewImages, scan},
     },
 };
@@ -39,18 +41,19 @@ pub(super) struct PreviewJob {
 }
 
 impl PreviewJob {
-    /// `None` when the document is not Markdown or shows no local image.
+    /// `None` when the document has no picture to add.
     pub(super) fn new(
         document: &Arc<PreparedDocument>,
         path: &str,
         commit: Option<String>,
         is_wsl: bool,
     ) -> Option<Self> {
-        if !is_markdown_path(path) {
-            return None;
-        }
-        let (_, images) = scan(&render_text(document)?);
-        (!images.is_empty()).then(|| Self {
+        let images = if is_markdown_path(path) {
+            scan(markdown_body(&render_text(document)?)).1
+        } else {
+            Vec::new()
+        };
+        (document.is_svg || !images.is_empty()).then(|| Self {
             document: Arc::clone(document),
             path: path.to_owned(),
             commit,
@@ -72,6 +75,13 @@ impl PreviewJob {
         context: &egui::Context,
         token: &CancelToken,
     ) -> bool {
+        if self.document.is_svg {
+            let text = document_text(&self.document);
+            let picture = svg::draw_to_content(text.as_bytes(), "svg file", context);
+            let _ = self.document.svg.set(picture);
+            context.request_repaint();
+            return true;
+        }
         if let Some(image) = self.waiting.front() {
             let started = Instant::now();
             let content = self.load(image, backend, context, token);

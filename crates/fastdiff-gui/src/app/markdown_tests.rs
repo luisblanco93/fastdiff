@@ -629,7 +629,8 @@ fn an_svg_file_opens_as_a_picture_and_switches_to_its_source() {
     let mut app = document_viewer("/d/logo.svg", text);
     let mut prepared =
         PreparedDocument::from_text("/d/logo.svg".into(), text.into(), &CancelToken::default());
-    prepared.svg = Some(ImageContent::Loaded(picture(&egui::Context::default())));
+    prepared.is_svg = true;
+    prepared.svg = ImageContent::Loaded(picture(&egui::Context::default())).into();
     app.tabs[0].presentation = Some(DiffPresentation::new(Arc::new(prepared), false));
     let mut harness = harness(app);
     let caption = "120 × 80 · 10 B";

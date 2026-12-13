@@ -7,7 +7,7 @@
 use super::markdown_blocks::{BlockKind, MarkdownBlock};
 use super::markdown_front_matter::{self, Row, split_document};
 use super::markdown_images::{
-    PREVIEW_SCHEME, PreviewImages, PreviewLoader, has_local_tags, scan, show_html,
+    PREVIEW_SCHEME, PreviewImages, PreviewLoader, has_local_tags, show_html,
 };
 use crate::worker::PreparedDocument;
 use egui::layers::ShapeIdx;
@@ -188,25 +188,25 @@ fn show_block(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str) {
     }
 }
 
+/// The text of a full-file document.
+pub(crate) fn document_text(document: &PreparedDocument) -> String {
+    document_rows(document)
+        .iter()
+        .map(|row| row.right.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn document_rows(document: &PreparedDocument) -> &[fastdiff_core::DiffRow] {
+    let comparison = document.document.comparisons.first();
+    comparison.map_or(&[], |comparison| comparison.rows.as_slice())
+}
+
 /// The text of a full-file document, or `None` above the size the preview renders.
 pub(crate) fn render_text(document: &PreparedDocument) -> Option<String> {
-    let rows = document
-        .document
-        .comparisons
-        .first()
-        .map_or(&[][..], |comparison| comparison.rows.as_slice());
+    let rows = document_rows(document);
     let bytes = rows.iter().map(|row| row.right.len() + 1).sum::<usize>();
-    if !fits_render_limit(bytes) {
-        return None;
-    }
-    let mut text = String::with_capacity(bytes);
-    for (index, row) in rows.iter().enumerate() {
-        if index > 0 {
-            text.push('\n');
-        }
-        text.push_str(&row.right);
-    }
-    Some(text)
+    fits_render_limit(bytes).then(|| document_text(document))
 }
 
 /// Draws one table in its own horizontal scroll area, so a table wider than the column scrolls
@@ -409,7 +409,7 @@ impl MarkdownView {
         if self.source || !document.is_document {
             return MarkdownDisplay::Source;
         }
-        if document.svg.is_some() {
+        if document.is_svg {
             return MarkdownDisplay::Picture;
         }
         let current = self
@@ -420,7 +420,7 @@ impl MarkdownView {
             let text = render_text(document);
             self.too_large = text.is_none();
             (self.front_matter, self.blocks) =
-                text.map_or_else(Default::default, |text| split_document(&scan(&text).0));
+                text.map_or_else(Default::default, |text| split_document(&text));
             self.built_from = Some(Arc::downgrade(document));
         }
         // An edited document keeps the pictures of the previous one until its own arrive.

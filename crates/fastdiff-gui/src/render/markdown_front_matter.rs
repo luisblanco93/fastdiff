@@ -5,6 +5,7 @@
 //! no YAML parser is needed and nothing is dropped.
 
 use super::markdown_blocks::{BlockKind, MarkdownBlock, split_blocks};
+use super::markdown_images::scan;
 
 /// Space between a cell's border and its text.
 const CELL_PADDING: egui::Vec2 = egui::vec2(10.0, 6.0);
@@ -24,12 +25,17 @@ pub(crate) struct Row {
     value: Value,
 }
 
+/// The Markdown of a document, without its front matter.
+pub(crate) fn markdown_body(text: &str) -> &str {
+    split_source(text).map_or(text, |(_, body)| body)
+}
+
 /// Splits a document into the rows of its front matter, empty if it has none, and its blocks.
 pub(crate) fn split_document(text: &str) -> (Vec<Row>, Vec<MarkdownBlock>) {
     let Some((yaml, body)) = split_source(text) else {
-        return (Vec::new(), split_blocks(text));
+        return (Vec::new(), split_blocks(&scan(text).0));
     };
-    let body = split_blocks(body);
+    let body = split_blocks(&scan(body).0);
     match parse_rows(yaml) {
         Some(rows) => (rows, body),
         None => {

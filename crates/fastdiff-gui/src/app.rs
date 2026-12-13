@@ -1140,7 +1140,7 @@ impl Fastdiff {
                     ));
                     // A pending benchmark marker is only drawn by the source view.
                     // A link such as `logo.svg` may lead to a file that is no SVG: show its text.
-                    let drawable = presentation.document.svg.is_some()
+                    let drawable = presentation.document.is_svg
                         || markdown_path.as_deref().is_some_and(is_markdown_path);
                     let display = if markdown_eligible && drawable && marker.is_none() {
                         tab.markdown.resolve(&presentation.document)
@@ -1151,9 +1151,11 @@ impl Fastdiff {
                         ui.colored_label(ui.visuals().warn_fg_color, MARKDOWN_LIMIT_NOTICE);
                     }
                     if display == MarkdownDisplay::Picture {
-                        if let Some(picture) = &presentation.document.svg {
+                        if let Some(picture) = presentation.document.svg.get() {
                             let id = ("svg", tab.id, &markdown_path);
                             crate::render::image::show_single(ui, id, picture);
+                        } else {
+                            ui.centered_and_justified(|ui| ui.spinner());
                         }
                     } else if display == MarkdownDisplay::Rendered {
                         // The id omits the document, so a reload keeps the scroll position.

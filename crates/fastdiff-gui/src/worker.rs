@@ -28,6 +28,7 @@ pub(crate) mod image;
 mod memory;
 mod preview_images;
 pub(crate) mod svg;
+mod svg_check;
 mod watch;
 use cache::PreparedCache;
 mod reflog;
@@ -83,8 +84,10 @@ pub struct PreparedDocument {
     /// Some picture could not be read; an explicit refresh (F5) reads it again.
     pub(crate) retry_images: bool,
     pub(crate) image_key: Option<image::ImageKey>,
-    /// The picture an SVG file draws, or why it draws none.
-    pub(crate) svg: Option<image::ImageContent>,
+    /// The document is an SVG file, which draws a picture.
+    pub(crate) is_svg: bool,
+    /// The picture an SVG file draws, or why it draws none; set once, after the text is shown.
+    pub(crate) svg: OnceLock<image::ImageContent>,
     /// Local images of a Markdown file; set once, after the text is already shown.
     pub(crate) preview_images: OnceLock<Arc<PreviewImages>>,
 }
@@ -144,7 +147,8 @@ impl PreparedDocument {
             images: Vec::new(),
             retry_images: false,
             image_key: None,
-            svg: None,
+            is_svg: false,
+            svg: OnceLock::new(),
             preview_images: OnceLock::new(),
         };
         prepared.side_lines = make_lines(&prepared, false, &Default::default()).into();
@@ -204,7 +208,8 @@ impl PreparedDocument {
             images: Vec::new(),
             retry_images: false,
             image_key: None,
-            svg: None,
+            is_svg: false,
+            svg: OnceLock::new(),
             preview_images: OnceLock::new(),
         };
         prepared.side_lines = make_lines(&prepared, true, &Default::default()).into();
@@ -212,12 +217,10 @@ impl PreparedDocument {
         prepared
     }
 
-    /// A full-file document as the worker shows it: the text of an SVG also becomes a picture.
-    fn from_file(path: String, text: String, context: &egui::Context, token: &CancelToken) -> Self {
-        let svg = (svg::is_svg_path(&path) && !token.is_cancelled())
-            .then(|| svg::draw_to_content(text.as_bytes(), "svg file", context));
+    /// A full-file document as the worker shows it; `PreviewJob` adds its pictures.
+    fn from_file(path: String, text: String, token: &CancelToken) -> Self {
         Self {
-            svg,
+            is_svg: svg::is_svg_path(&path),
             ..Self::from_text(path, text, token)
         }
     }
@@ -447,7 +450,7 @@ struct Shared {
     pending: Mutex<Pending>,
     events: Mutex<VecDeque<Event>>,
     active: Mutex<CancelToken>,
-    /// Review threads are loading: any request goes first and they start over afterwards.
+    /// Review threads or preview images are loading: any request goes first and they start over afterwards.
     yielding: AtomicBool,
     latest_search_id: AtomicU64,
     foreground: AtomicBool,
@@ -751,6 +754,8 @@ fn run_with_discovery(
     let mut next_reflog_poll = Instant::now();
     let mut review_threads_due: Option<Instant> = None;
     let mut preview: Option<PreviewJob> = None;
+    // An explicit request reads the images of a document again, also when its text is unchanged.
+    let mut reload_images = false;
     while !shared.stopped.load(Ordering::Acquire) {
         if shared.foreground.load(Ordering::Acquire) {
             let _ = receiver.recv_timeout(Duration::from_millis(50));
@@ -864,6 +869,7 @@ fn run_with_discovery(
             )) => {
                 generation = requested;
                 document_path = Some(path);
+                reload_images = true;
                 if let Some(watcher) = &mut watcher {
                     report_watch_diagnostics(
                         watcher.update_document(document_path.as_deref(), &token),
@@ -890,9 +896,8 @@ fn run_with_discovery(
                 match backend.committed_document(&commit, &path, &token) {
                     Ok(text) if !token.is_cancelled() => {
                         let path = text.path.clone();
-                        let document = Arc::new(PreparedDocument::from_file(
-                            text.path, text.text, &context, &token,
-                        ));
+                        let document =
+                            Arc::new(PreparedDocument::from_file(text.path, text.text, &token));
                         if token.is_cancelled() {
                             continue;
                         }
@@ -1118,9 +1123,11 @@ fn run_with_discovery(
         }
         preview = preview.filter(|job| job.is_for(current_document.as_ref()));
         if let Some(job) = &mut preview
-            && let Some(token) = activate_if_idle(&shared)
+            && let Some(token) = activate_yielding(&shared)
         {
-            if job.step(&backend, &context, &token) {
+            let finished = job.step(&backend, &context, &token);
+            shared.yielding.store(false, Ordering::Release);
+            if finished {
                 preview = None;
             } else {
                 // The next image follows at once instead of after the usual wait.
@@ -1290,7 +1297,8 @@ fn run_with_discovery(
                             let mut is_new = false;
                             let document = if let Some(current) = &current_document
                                 && current.is_document
-                                && current.svg.is_some() == svg::is_svg_path(&path)
+                                && current.is_svg == svg::is_svg_path(&path)
+                                && !(reload_images && current.preview_images.get().is_some())
                                 && current.image_key.is_none()
                                 && current.document.comparisons[0]
                                     .rows
@@ -1302,9 +1310,8 @@ fn run_with_discovery(
                             } else {
                                 let large = text.text.len() >= memory::TRIM_THRESHOLD_BYTES;
                                 is_new = true;
-                                let prepared = PreparedDocument::from_file(
-                                    text.path, text.text, &context, &token,
-                                );
+                                let prepared =
+                                    PreparedDocument::from_file(text.path, text.text, &token);
                                 if large {
                                     memory::release_freed_memory();
                                 }
@@ -1313,6 +1320,7 @@ fn run_with_discovery(
                             if token.is_cancelled() {
                                 continue;
                             }
+                            reload_images = false;
                             if is_new {
                                 preview =
                                     PreviewJob::new(&document, &path, None, request.wsl.is_some());
@@ -1503,16 +1511,6 @@ fn take_pending_job(shared: &Shared, pending: &mut Pending) -> Option<(Command, 
         .or_else(|| pending.work.take())
         .or_else(|| pending.search.take())?;
     Some((command, token))
-}
-
-/// A token for background work, unless a request is waiting. Checked under the `pending` lock, so
-/// a request that arrives later cancels the token.
-fn activate_if_idle(shared: &Shared) -> Option<CancelToken> {
-    let pending = shared.pending.lock().ok()?;
-    if pending.work.is_some() || pending.reflog.is_some() || pending.search.is_some() {
-        return None;
-    }
-    activate(shared)
 }
 
 fn activate(shared: &Shared) -> Option<CancelToken> {
@@ -2131,11 +2129,16 @@ mod tests {
             widths.sort_unstable();
             widths
         };
-        let worker = open(&root.join("docs/guide.md"));
+        let guide = root.join("docs/guide.md");
+        let worker = open(&guide);
         assert_eq!(widths(&worker, 0), [9, 20, 20], "not the one outside");
+        // F5 requests the same document again: an edited image shows, though the text is the same.
+        save(&root.join("logo.png"), 30);
+        worker.document(1, guide.to_string_lossy().into_owned(), View::All);
+        assert_eq!(widths(&worker, 1), [9, 30, 30]);
         let path = GitPath(b"docs/guide.md".to_vec());
-        worker.committed_document(1, commit, path);
-        assert_eq!(widths(&worker, 1), [9, 10, 10], "from the commit");
+        worker.committed_document(2, commit, path);
+        assert_eq!(widths(&worker, 2), [9, 10, 10], "from the commit");
         drop(worker);
 
         // Without a repository there is no boundary to keep.
