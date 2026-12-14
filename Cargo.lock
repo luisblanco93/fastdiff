@@ -1059,7 +1059,7 @@ dependencies = [
 
 [[package]]
 name = "fastdiff-cli"
-version = "1.4.2"
+version = "1.5.0"
 dependencies = [
  "base64",
  "fastdiff-core",
@@ -1076,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "fastdiff-core"
-version = "1.4.2"
+version = "1.5.0"
 dependencies = [
  "libc",
  "serde",
@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "fastdiff-gui"
-version = "1.4.2"
+version = "1.5.0"
 dependencies = [
  "ab_glyph",
  "eframe",
