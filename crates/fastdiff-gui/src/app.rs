@@ -932,6 +932,11 @@ impl Fastdiff {
         self.benchmark.rendered(false);
         self.appearance.apply(context);
         self.sync_zoom(context);
+        crate::render::configure_scroll(
+            context,
+            self.appearance.store.settings().scroll_lines,
+            self.preferences.font_size,
+        );
         self.shortcuts(context);
         let top_frame = egui::Frame::side_top_panel(&context.style()).inner_margin(egui::Margin {
             left: 8,

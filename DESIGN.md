@@ -233,7 +233,7 @@ Flat by default. Depth comes from 1px hairlines between regions and from tonal f
 
 ## Shapes
 
-Near-square. Controls and focus rings use a 2px radius, tree rows 3px, window and menus 6px. Tabs round only their top corners (4px) and sit on a 2px underline when active. Icons are drawn as simple outlines (folder, document, pull request, plus, disclosure triangle, branch glyph in the status bar only); in the tree, folders and known file types use bundled Material icons unless these are turned off in the Theme menu.
+Near-square. Controls and focus rings use a 2px radius, tree rows 3px, window and menus 6px. Tabs round only their top corners (4px) and sit on a 2px underline when active. Icons are drawn as simple outlines (folder, document, pull request, plus, disclosure triangle, branch glyph in the status bar only); in the tree, folders and known file types use bundled Material icons unless these are turned off in the Settings menu.
 
 ## Components
 

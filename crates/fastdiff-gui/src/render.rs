@@ -5,6 +5,7 @@ use crate::{
 use egui::RichText;
 use fastdiff_core::RowKind;
 
+mod autoscroll;
 mod cells;
 pub(crate) mod image;
 mod interaction;
@@ -18,6 +19,7 @@ pub(crate) mod selection;
 #[cfg(test)]
 mod selection_tests;
 pub(crate) mod threads;
+pub(crate) use autoscroll::configure_scroll;
 use cells::draw_row;
 pub(crate) use interaction::configure_clicks;
 use responsive::{HorizontalOffsets, anchor_index, smooth_offset};
@@ -337,7 +339,7 @@ impl DiffPresentation {
         let mut expand = None;
         let mut threads_changed = false;
         let mut cells = Vec::new();
-        let output = area.show_rows(ui, row_height, self.lines.len(), |ui, visible| {
+        let mut output = area.show_rows(ui, row_height, self.lines.len(), |ui, visible| {
             let width = ui.available_width();
             self.horizontal
                 .clamp(&self.document, self.unified, width, font_size);
@@ -456,6 +458,9 @@ impl DiffPresentation {
                 }
             }
         });
+        if autoscroll::apply(ui, &mut output) {
+            self.arrow_target = None;
+        }
         self.scroll_y = output.state.offset.y;
         if let Some(delta) = interaction::drag(
             ui,

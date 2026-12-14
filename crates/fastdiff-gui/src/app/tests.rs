@@ -571,7 +571,7 @@ fn help_lists_shortcuts_and_comparison_and_escape_closes() {
             .query_by_label(&shortcuts::binding_label("Ctrl+K Ctrl+T"))
             .is_some()
     );
-    assert!(harness.query_by_label("Open Theme menu").is_some());
+    assert!(harness.query_by_label("Open Settings menu").is_some());
     harness.key_press(egui::Key::Escape);
     harness.run();
     assert!(harness.query_by_label("Keyboard shortcuts").is_none());
