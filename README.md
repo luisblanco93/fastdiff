@@ -89,20 +89,20 @@ Navigate with <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> (files) and <kbd>Ctrl
 </details>
 
 <details>
-<summary>More screenshots: search, Markdown preview, and color themes</summary>
+<summary>More screenshots: pull requests, search, Markdown preview, and color themes</summary>
 
 <table>
   <tr>
+    <td width="50%"><img src="docs/assets/pull-request.png" alt="A merged GitHub pull request open in its own tab, with a header showing its number, a Merged label, the title, and the branches it merged"><br><sub><b>Pull requests.</b> <code>dff --pr 65</code> or a pull request link opens its changes in a tab, with review comments under their lines.</sub></td>
     <td width="50%"><img src="docs/assets/search.png" alt="Search highlighting every match across the diff"><br><sub><b>Search.</b> <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>F</kbd> highlights every match; <kbd>F3</kbd> jumps between them.</sub></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="docs/assets/markdown.png" alt="A README rendered as a Markdown preview with headings, a code block, a table, and a quote"><br><sub><b>Markdown preview.</b> Markdown files open rendered; <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> switches to the source.</sub></td>
-  </tr>
-  <tr>
     <td width="50%"><img src="docs/assets/reflog-dark-modern.png" alt="The same diff and reflog in the Dark Modern theme"><br><sub><b>Dark Modern.</b> Pick a color theme from the <b>Settings</b> menu.</sub></td>
-    <td width="50%"><img src="docs/assets/reflog-dracula.png" alt="The same diff and reflog in the Dracula theme"><br><sub><b>Dracula.</b> Hovering a theme in the menu previews it.</sub></td>
   </tr>
   <tr>
+    <td width="50%"><img src="docs/assets/reflog-dracula.png" alt="The same diff and reflog in the Dracula theme"><br><sub><b>Dracula.</b> Hovering a theme in the menu previews it.</sub></td>
     <td width="50%"><img src="docs/assets/reflog-github-light.png" alt="The same diff and reflog in the GitHub Light theme"><br><sub><b>GitHub Light.</b> Light and dark themes, or follow the system theme.</sub></td>
-    <td width="50%"></td>
   </tr>
 </table>
 
