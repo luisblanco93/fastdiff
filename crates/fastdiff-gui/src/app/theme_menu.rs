@@ -1,8 +1,8 @@
 //! Appearance state of the window: the saved settings, the session override, the hover preview
-//! and the Theme menu that edits them.
+//! and the Settings menu that edits them.
 use super::Fastdiff;
 use crate::{
-    settings::{Settings, SettingsStore, clamp_zoom},
+    settings::{MAX_SCROLL_LINES, MIN_SCROLL_LINES, Settings, SettingsStore, clamp_zoom},
     theme::{Active, Appearance as ThemeAppearance, Theme, ThemeId},
 };
 use egui::{
@@ -137,11 +137,11 @@ impl Appearance {
         });
     }
 
-    /// The Theme button and its menu. Called inside the right-to-left global controls.
+    /// The Settings button and its menu. Called inside the right-to-left global controls.
     pub(super) fn show_menu(&mut self, ui: &mut Ui) {
         // The default fonts have the down-arrow glyph (but not the usual small triangle).
-        let response = ui.add(egui::Button::new("Theme").right_text("⏷").small());
-        let response = response.on_hover_text("Color theme (Ctrl+K Ctrl+T)");
+        let response = ui.add(egui::Button::new("Settings").right_text("⏷").small());
+        let response = response.on_hover_text("Theme, icons and scroll speed (Ctrl+K Ctrl+T)");
         let menu_id = Id::new(MENU_ID);
         let mut popup = Popup::menu(&response)
             .id(menu_id)
@@ -223,6 +223,27 @@ impl Appearance {
             self.session_icons = false;
             self.update(|settings| settings.material_icons = icons);
         }
+        self.scroll_speed_row(ui, settings.scroll_lines);
+    }
+
+    fn scroll_speed_row(&mut self, ui: &mut Ui, lines: u8) {
+        ui.horizontal(|ui| {
+            ui.label("Scroll speed:")
+                .on_hover_text("Lines of code that one step of the mouse wheel moves");
+            let slower = ui
+                .add_enabled(lines > MIN_SCROLL_LINES, egui::Button::new("−").small())
+                .on_hover_text("Scroll slower");
+            let unit = if lines == 1 { "line" } else { "lines" };
+            ui.label(format!("{lines} {unit}"));
+            let faster = ui
+                .add_enabled(lines < MAX_SCROLL_LINES, egui::Button::new("+").small())
+                .on_hover_text("Scroll faster");
+            if slower.clicked() {
+                self.update(|settings| settings.scroll_lines = lines - 1);
+            } else if faster.clicked() {
+                self.update(|settings| settings.scroll_lines = lines + 1);
+            }
+        });
     }
 
     /// "Dark: <name>" / "Light: <name>": the theme used while the system is in that mode.

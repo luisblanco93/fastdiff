@@ -27,6 +27,7 @@ const SHORTCUTS: &[(&str, &str)] = &[
         "Up / Down / Left / Right",
         "Scroll active document / diff pane",
     ),
+    ("Middle click", "Scroll by moving the mouse; click to stop"),
     ("F1 / Escape", "Open / close Help"),
     ("F5", "Refresh"),
     (
@@ -45,7 +46,7 @@ const SHORTCUTS: &[(&str, &str)] = &[
         "Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4",
         "All / Unstaged / Staged / Unpushed",
     ),
-    ("Ctrl+K Ctrl+T", "Open Theme menu"),
+    ("Ctrl+K Ctrl+T", "Open Settings menu"),
     ("Ctrl+Shift+U", "Toggle unified layout"),
     ("Ctrl+Shift+V", "Toggle Markdown or SVG preview"),
     ("Ctrl+Shift+K", "Collapse context"),
@@ -228,7 +229,7 @@ impl Fastdiff {
         }
     }
 
-    /// Ctrl+K then Ctrl+T within two seconds opens the Theme menu; any other key cancels.
+    /// Ctrl+K then Ctrl+T within two seconds opens the Settings menu; any other key cancels.
     /// It only runs outside text fields, where Ctrl+K keeps deleting to the end of the line.
     fn theme_chord(appearance: &mut super::theme_menu::Appearance, context: &egui::Context) {
         let now = context.input(|input| input.time);

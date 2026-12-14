@@ -1,4 +1,4 @@
-//! Persistent settings: theme choices, Material icons and UI zoom, stored as
+//! Persistent settings: theme choices, Material icons, scroll speed and UI zoom, stored as
 //! `fastdiff/settings.json` in the OS config directory. Reads tolerate a missing, corrupt or
 //! partly invalid file; writes go through a background thread so the UI never waits on the disk.
 use crate::theme::ThemeId;
@@ -12,6 +12,9 @@ use std::{
 
 pub const MIN_ZOOM: f32 = 0.75;
 pub const MAX_ZOOM: f32 = 2.0;
+pub const MIN_SCROLL_LINES: u8 = 1;
+pub const MAX_SCROLL_LINES: u8 = 20;
+pub const DEFAULT_SCROLL_LINES: u8 = 3;
 const VERSION: u64 = 1;
 const FILE_NAME: &str = "settings.json";
 
@@ -25,6 +28,8 @@ pub struct Settings {
     pub code_theme: ThemeId,
     /// Material file icons and reflog colors.
     pub material_icons: bool,
+    /// Rows of code that one step of the mouse wheel moves.
+    pub scroll_lines: u8,
     pub zoom: f32,
 }
 
@@ -38,6 +43,7 @@ impl Default for Settings {
             code_follows_app: true,
             code_theme: ThemeId::Fastdiff,
             material_icons: true,
+            scroll_lines: DEFAULT_SCROLL_LINES,
             zoom: 1.0,
         }
     }
@@ -69,6 +75,14 @@ impl Settings {
             code_follows_app: flag("code_follows_app", defaults.code_follows_app),
             code_theme: theme("code_theme", defaults.code_theme),
             material_icons: flag("material_icons", defaults.material_icons),
+            scroll_lines: fields
+                .get("scroll_lines")
+                .and_then(Value::as_f64)
+                .filter(|lines| lines.is_finite())
+                // A float converts to the nearest value in range, so no number wraps around.
+                .map_or(defaults.scroll_lines, |lines| {
+                    clamp_scroll_lines(lines as u8)
+                }),
             zoom: fields
                 .get("zoom")
                 .and_then(Value::as_f64)
@@ -87,12 +101,20 @@ impl Settings {
         fields.insert("code_follows_app".into(), json!(self.code_follows_app));
         fields.insert("code_theme".into(), json!(self.code_theme.key()));
         fields.insert("material_icons".into(), json!(self.material_icons));
+        fields.insert(
+            "scroll_lines".into(),
+            json!(clamp_scroll_lines(self.scroll_lines)),
+        );
         fields.insert("zoom".into(), json!(f64::from(clamp_zoom(self.zoom))));
         let mut text = serde_json::to_string_pretty(&Value::Object(fields))
             .expect("settings are plain JSON values");
         text.push('\n');
         text
     }
+}
+
+pub fn clamp_scroll_lines(lines: u8) -> u8 {
+    lines.clamp(MIN_SCROLL_LINES, MAX_SCROLL_LINES)
 }
 
 pub fn clamp_zoom(zoom: f32) -> f32 {
@@ -306,6 +328,7 @@ mod tests {
             code_follows_app: false,
             code_theme: ThemeId::CatppuccinMocha,
             material_icons: false,
+            scroll_lines: 7,
             zoom: 1.3,
         }
     }
@@ -323,6 +346,14 @@ mod tests {
         assert_eq!(parsed.dark_theme, Settings::default().dark_theme);
         assert_eq!(parsed.follow_system, Settings::default().follow_system);
         assert_eq!(parsed.zoom, 1.0);
+        for (text, lines) in [
+            (r#"{"scroll_lines":"many"}"#, DEFAULT_SCROLL_LINES),
+            ("{}", DEFAULT_SCROLL_LINES),
+            (r#"{"scroll_lines":-4}"#, MIN_SCROLL_LINES),
+            (r#"{"scroll_lines":900}"#, MAX_SCROLL_LINES),
+        ] {
+            assert_eq!(Settings::parse(text).scroll_lines, lines, "{text}");
+        }
         assert!(parsed.material_icons, "files without the key keep icons on");
         assert_eq!(Settings::parse(r#"{"zoom":0.1}"#).zoom, MIN_ZOOM);
         assert_eq!(Settings::parse(r#"{"zoom":9}"#).zoom, MAX_ZOOM);

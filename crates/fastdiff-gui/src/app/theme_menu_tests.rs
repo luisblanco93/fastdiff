@@ -140,7 +140,7 @@ fn menu_is_open(harness: &Harness<'static, Fastdiff>) -> bool {
 #[test]
 fn menu_previews_on_hover_reverts_on_escape_and_saves_a_click_once() {
     let mut harness = harness_with_store(SettingsStore::memory());
-    harness.get_by_label("Theme ⏷").click();
+    harness.get_by_label("Settings ⏷").click();
     harness.run();
     harness.get_by_role_and_label(RADIO, "GitHub Light").hover();
     harness.run_steps(2);
@@ -153,7 +153,7 @@ fn menu_previews_on_hover_reverts_on_escape_and_saves_a_click_once() {
     assert_eq!(harness.state().appearance.store.saves(), 0);
 
     harness.state_mut().appearance.session = Some(ThemeId::DarkModern);
-    harness.get_by_label("Theme ⏷").click();
+    harness.get_by_label("Settings ⏷").click();
     harness.run();
     harness.get_by_role_and_label(RADIO, "Dracula").click();
     harness.run_steps(2);
@@ -204,7 +204,7 @@ fn material_icons_checkbox_starts_on_saves_and_overrides_the_theme_flag() {
             == Some(egui::accesskit::Toggled::True)
     };
     let mut harness = harness_with_store(SettingsStore::memory());
-    harness.get_by_label("Theme ⏷").click();
+    harness.get_by_label("Settings ⏷").click();
     harness.run();
     assert!(checked(&harness));
     harness.get_by_label(LABEL).click();
@@ -228,4 +228,30 @@ fn material_icons_checkbox_starts_on_saves_and_overrides_the_theme_flag() {
     harness.run();
     assert!(harness.state().appearance.store.settings().material_icons);
     assert_eq!(harness.state().appearance.store.saves(), 2);
+}
+
+#[test]
+fn scroll_speed_row_saves_the_lines_and_changes_the_wheel_step() {
+    let wheel_step = |harness: &Harness<'static, Fastdiff>| {
+        harness
+            .ctx
+            .options(|options| options.input_options.line_scroll_speed)
+    };
+    let mut harness = harness_with_store(SettingsStore::memory());
+    let row_height = harness.state().preferences.font_size + 5.0;
+    assert_eq!(wheel_step(&harness), 3.0 * row_height);
+    harness.get_by_label("Settings ⏷").click();
+    harness.run();
+    harness.get_by_label("+").click();
+    harness.run();
+    assert!(menu_is_open(&harness));
+    harness.get_by_label("4 lines");
+    assert_eq!(harness.state().appearance.store.settings().scroll_lines, 4);
+    assert_eq!(wheel_step(&harness), 4.0 * row_height);
+    for _ in 0..4 {
+        harness.get_by_label("−").click();
+        harness.run();
+    }
+    harness.get_by_label("1 line");
+    assert_eq!(wheel_step(&harness), row_height);
 }

@@ -37,7 +37,7 @@ pub(crate) fn show(
         CHROME_HEIGHT
     };
     let picture_height = (max_height - chrome).max(MIN_PICTURE_HEIGHT);
-    egui::ScrollArea::vertical()
+    let mut output = egui::ScrollArea::vertical()
         .id_salt(id)
         .max_height(max_height)
         .auto_shrink([false, share_with_rows])
@@ -64,19 +64,21 @@ pub(crate) fn show(
                 ui.add_space(8.0);
             }
         });
+    super::autoscroll::apply(ui, &mut output);
 }
 
 /// Show the picture of an SVG file, as a picture file opened by itself is shown.
 pub(crate) fn show_single(ui: &mut egui::Ui, id: impl std::hash::Hash, content: &ImageContent) {
     let panel_height = ui.available_height();
     let height = (panel_height - LONE_CHROME_HEIGHT).max(MIN_PICTURE_HEIGHT);
-    egui::ScrollArea::vertical()
+    let mut output = egui::ScrollArea::vertical()
         .id_salt(id)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.add_space(space_above(ui, Some(content), panel_height, height));
             item(ui, None, content, height);
         });
+    super::autoscroll::apply(ui, &mut output);
 }
 
 /// The gap that centers a lone picture and its caption in the panel.
