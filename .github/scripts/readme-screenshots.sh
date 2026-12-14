@@ -108,9 +108,9 @@ launch() {
     sleep 1
 }
 
-# pick <theme name> <fallback y from window top>: opens the Theme dropdown and clicks the theme.
+# pick <theme name> <fallback y from window top>: opens the Settings dropdown and clicks the theme.
 pick() {
-    press "Theme ⏷" click 86 46
+    press "Settings ⏷" click 86 46
     sleep 2
     press "$1" click 150 "$2"
     sleep 1
@@ -146,7 +146,7 @@ keys 'set frontmost of (first process whose name is "fastdiff-gui") to true'
 sleep 2
 snap pull-request
 
-# The reflog view again in three more themes, each picked from the Theme dropdown. Last,
+# The reflog view again in three more themes, each picked from the Settings dropdown. Last,
 # because a picked theme is saved and later launches would use it.
 launch . --file src/api.rs
 keys 'keystroke "5" using command down'
