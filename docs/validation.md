@@ -4,6 +4,36 @@ This page indexes validation evidence for fastdiff. Record evidence for a releas
 
 ## Current release
 
+### Release 1.5.0
+
+Recorded 2026-12-14 from revision `031166960763bdec3e87e85e8cd9dd8810ea9f96`. Tagged CI run: [49215240421](https://github.com/luisblanco93/fastdiff/actions/runs/49215240421), dispatched by the `v1.5.0` tag push.
+
+The local Windows gate found a script test that looked in the real home folder instead of the temporary one, because `Path.home()` reads `USERPROFILE` on Windows. The release pull request (#74) fixes the test; the uninstaller was correct. The release commit has the same tree as the branch head `ec5974d`. The Rust checks below ran on earlier commits of that branch, `c9a5774` and `91d7580`, which have the same Rust code.
+
+#### Checks run
+- CI on Ubuntu 22.04, macOS 15 (Apple Silicon), and Windows (Rust 1.90, Python 3.11): fmt, Clippy `-D warnings`, workspace and script tests, release builds, native window smoke checks, and packaging passed (`linux`, `macos`, `windows`, `windows-package`, `release-assets`, `draft-release`, `result` all succeeded). The `draft-release` job created the draft (commit `0311669`, four assets).
+- Local gate on Linux/WSL2 (Rust 1.90.0, Python 3.11.15): fmt, Clippy `--workspace --all-targets --locked -D warnings`, `cargo test --workspace --locked` (`fastdiff-gui` 482 passed, 2 ignored), and `cargo build --release --locked --workspace` at `c9a5774`; 324 Python tests (3 skipped) at `ec5974d`.
+- Local gate on native Windows (MSVC, Rust 1.90, clean clone): fmt, Clippy `--locked -D warnings`, `cargo test --workspace --locked -- --test-threads=2` (`fastdiff-gui` 473 passed, 1 ignored), release build, and `scripts/test-package-windows.ps1` at `91d7580`; 324 Python tests (11 skipped) with Python 3.11.15 at `ec5974d`.
+- Downloaded the three archives and `SHA256SUMS` from the draft release and verified them with `sha256sum -c`; checked each archive's file list (binaries plus `licenses/material-icons-LICENSE` and `licenses/color-themes-NOTICE`; the Windows archive also has `wsl/fastdiff`). The `wsl/fastdiff` helper in the Windows archive has the same SHA-256 as the Linux `bin/fastdiff` (`634f437e9f5f9c87eade9f2aa6b68e1effb778cca4e8427635f2b14ff23a30a9`).
+- Linux x86_64 archive on WSL2 Ubuntu: `fastdiff --version` printed `fastdiff 1.5.0 (helper protocol 7)` and `--help` ran.
+- Windows-to-WSL with the draft archives: the Linux launcher opened a WSL repository and then a GitHub pull request link in the Windows app. Both requests were accepted, the window stayed responsive, and a 1.5.0 helper ran for each tab.
+- Middle-click scrolling, the scroll speed setting, and the Settings menu were tried by hand on native Windows in a debug build before the version bump.
+- macOS: the README screenshots were taken from a `macos-15` CI release build of the release commit ([49215306862](https://github.com/luisblanco93/fastdiff/actions/runs/49215306862)). They show a pull request tab, the Markdown preview, the reflog panel, search, and themes picked from the Settings menu by mouse clicks.
+
+#### Artifact verification
+| Archive | Bytes | SHA-256 |
+|---|---:|---|
+| `fastdiff-1.5.0-linux-x64.tar.gz` | 7,024,853 | `76ad853a9aa255aa3802ce224f3edfb4089ad5e7a1e756cc314fbf8fe61014ba` |
+| `fastdiff-1.5.0-macos-arm64.tar.gz` | 4,798,217 | `8e0f6a0debbbf240afa89f9727a36856783ca399a90939406ed94c88d5698a2d` |
+| `fastdiff-1.5.0-windows-x64.zip` | 5,556,651 | `419f47ee5fc7513a48c68685f02f5d570b6b0b1c2e7e516fc569ad313d317851` |
+
+#### Limits
+- The Windows-to-WSL check covered launching, the protocol match, and the helpers; what the window showed was not inspected. The macOS archive was not run on a Mac, and the macOS binaries are not signed or notarized.
+- Updating an existing installation to 1.5.0 was not exercised before publication.
+- When the Settings menu is taller than the window, Tab can move to a row that is scrolled out of view.
+- Performance was not measured.
+- Releases 1.4.1 and 1.4.2 have no section on this page.
+
 ### Release 1.4.0
 
 Recorded 2026-11-09 from revision `fc56a23a9e9ab05752f2ca9c272a3dab481b8b39`. Tagged CI run: [42692509973](https://github.com/luisblanco93/fastdiff/actions/runs/42692509973), dispatched by the `v1.4.0` tag push.
