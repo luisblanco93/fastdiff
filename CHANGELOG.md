@@ -18,7 +18,10 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 
 ### Changed
 
-- Material file icons and the colored reflog are now on by default. To turn them off, untick **Enable Material Icons** in the **Theme** menu; the choice is saved. `--theme` is only needed to turn them on for one window while the box is unticked.
+- Middle-click a diff, file, preview, or image to scroll it by moving the mouse up or down, as in Notepad; click again to stop. Holding the middle button works too.
+- **Scroll speed** in the **Settings** menu sets how many lines one step of the mouse wheel moves, from 1 to 20, and scales middle-click scrolling. The default is 3 lines, slightly more than before.
+- The **Theme** menu is now called **Settings**, with its options grouped and aligned. It scrolls when the window is too small to show it all. Ctrl+K then Ctrl+T still opens it.
+- Material file icons and the colored reflog are now on by default. To turn them off, untick **Enable Material Icons** in the **Settings** menu; the choice is saved. `--theme` is only needed to turn them on for one window while the box is unticked.
 - The active tab is now colored by what it shows: teal for a repository, amber for a file, and blue for a pull request. Inactive tabs stay gray, and show a dimmed version of their color while the pointer is over them. The close control brightens less when hovered, and the active tab has a darker background in the Default theme.
 - Copy path, patch, and source now open from a right-click on the path above the content or on a file in the tree, instead of a Copy button in the path row. The copy shortcuts are unchanged.
 - **Source** replaces **Full file** and **Git Diff**. It is available for every file in the changes list and shows the file without its diff; Markdown files also keep **Preview**. The changes list now stays visible beside the file; click **Side by side**, **Unified**, a Git view, or a file in the list, or press Ctrl+1–4, to return to the changes. A tab opened for one file with `fastdiff <file>` now shows only that file; open the repository to see its diff.

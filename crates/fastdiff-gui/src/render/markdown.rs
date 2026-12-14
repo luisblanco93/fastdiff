@@ -452,7 +452,7 @@ impl MarkdownView {
             .id_salt(id)
             .auto_shrink([false, false]);
         PreviewLoader::with(&context, self.images.clone(), || {
-            area.show(ui, |ui| {
+            let mut output = area.show(ui, |ui| {
                 // Margin cannot center a column in a wide window, so place the column explicitly.
                 let (left, width) = column_layout(ui.available_width());
                 let origin = ui.available_rect_before_wrap().min + egui::vec2(left, 0.0);
@@ -484,7 +484,8 @@ impl MarkdownView {
                     }
                     ui.add_space(PREVIEW_VERTICAL_MARGIN);
                 });
-            })
+            });
+            super::autoscroll::apply(ui, &mut output);
         });
         ui.ctx()
             .output_mut(|output| take_local_link(&mut output.commands, first_new))

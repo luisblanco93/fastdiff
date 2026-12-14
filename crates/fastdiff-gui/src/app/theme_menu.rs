@@ -1,8 +1,8 @@
 //! Appearance state of the window: the saved settings, the session override, the hover preview
-//! and the Theme menu that edits them.
+//! and the Settings menu that edits them.
 use super::Fastdiff;
 use crate::{
-    settings::{Settings, SettingsStore, clamp_zoom},
+    settings::{MAX_SCROLL_LINES, MIN_SCROLL_LINES, Settings, SettingsStore, clamp_zoom},
     theme::{Active, Appearance as ThemeAppearance, Theme, ThemeId},
 };
 use egui::{
@@ -13,6 +13,18 @@ use egui::{
 const MENU_ID: &str = "theme-menu";
 const MENU_WIDTH: f32 = 300.0;
 const ROW_HEIGHT: f32 = 26.0;
+/// Every row shares these columns: a mark (check or checkbox) centred on `MARK_CENTER`, the label
+/// from `LABEL_LEFT`, and what belongs to it ending `RIGHT_INSET` before the edge.
+const MARK_CENTER: f32 = 10.0;
+const LABEL_LEFT: f32 = 26.0;
+const RIGHT_INSET: f32 = 8.0;
+/// Space above the second list heading, and on each side of the line between two groups.
+const GROUP_GAP: f32 = 6.0;
+const STEPPER_BUTTON: f32 = 22.0;
+/// Fits "20 lines", so the buttons stay put while the number changes.
+const STEPPER_VALUE: f32 = 56.0;
+/// Room for the top row above the menu and a margin below it.
+const MENU_WINDOW_MARGIN: f32 = 56.0;
 const SWATCH: f32 = 10.0;
 const SWATCH_GAP: f32 = 3.0;
 
@@ -137,11 +149,11 @@ impl Appearance {
         });
     }
 
-    /// The Theme button and its menu. Called inside the right-to-left global controls.
+    /// The Settings button and its menu. Called inside the right-to-left global controls.
     pub(super) fn show_menu(&mut self, ui: &mut Ui) {
         // The default fonts have the down-arrow glyph (but not the usual small triangle).
-        let response = ui.add(egui::Button::new("Theme").right_text("⏷").small());
-        let response = response.on_hover_text("Color theme (Ctrl+K Ctrl+T)");
+        let response = ui.add(egui::Button::new("Settings").right_text("⏷").small());
+        let response = response.on_hover_text("Theme, icons and scroll speed (Ctrl+K Ctrl+T)");
         let menu_id = Id::new(MENU_ID);
         let mut popup = Popup::menu(&response)
             .id(menu_id)
@@ -151,7 +163,15 @@ impl Appearance {
             popup = popup.open_memory(SetOpenCommand::Bool(true));
         }
         let mut hovered = None;
-        popup.show(|ui| self.menu_content(ui, &mut hovered));
+        popup.show(|ui| {
+            // A small window or a large UI scale leaves less height than the menu needs.
+            let height = ui.ctx().content_rect().height() - MENU_WINDOW_MARGIN;
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                // Without it a new popup is only as tall as the toolkit's first guess.
+                .min_scrolled_height(height)
+                .show(ui, |ui| self.menu_content(ui, &mut hovered));
+        });
         let context = ui.ctx();
         let open = Popup::is_id_open(context, menu_id);
         let next = if open {
@@ -168,14 +188,21 @@ impl Appearance {
 
     fn menu_content(&mut self, ui: &mut Ui, hovered: &mut Option<ThemeId>) {
         ui.set_min_width(MENU_WIDTH - 16.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
         let settings = self.store.settings().clone();
         let current = resolve(&settings, ui.ctx().system_theme(), self.session, None).app;
         let mut pointer_seen = false;
         for (heading, appearance) in [
-            ("Dark", ThemeAppearance::Dark),
-            ("Light", ThemeAppearance::Light),
+            ("Dark themes", ThemeAppearance::Dark),
+            ("Light themes", ThemeAppearance::Light),
         ] {
-            ui.label(egui::RichText::new(heading).small().weak());
+            if appearance == ThemeAppearance::Light {
+                ui.add_space(GROUP_GAP);
+            }
+            ui.horizontal(|ui| {
+                ui.add_space(MARK_CENTER / 2.0);
+                ui.label(egui::RichText::new(heading).small());
+            });
             for id in ThemeId::ALL {
                 if id.theme().appearance != appearance {
                     continue;
@@ -192,14 +219,10 @@ impl Appearance {
                 }
             }
         }
-        ui.separator();
+        group_line(ui);
         let system_known = ui.ctx().system_theme().is_some();
         let mut follow = settings.follow_system;
-        let response = ui
-            .add_enabled(
-                system_known,
-                egui::Checkbox::new(&mut follow, "Follow system theme"),
-            )
+        let response = checkbox_row(ui, system_known, &mut follow, "Follow system theme")
             .on_disabled_hover_text("This platform does not report the system theme");
         if response.changed() {
             self.update(|settings| settings.follow_system = follow);
@@ -209,20 +232,58 @@ impl Appearance {
             self.slot_menu(ui, "Light", settings.light_theme, ThemeAppearance::Light);
         }
         let mut same = settings.code_follows_app;
-        if ui
-            .checkbox(&mut same, "Code viewer same as app theme")
-            .changed()
-        {
+        if checkbox_row(ui, true, &mut same, "Code viewer same as app theme").changed() {
             self.update(|settings| settings.code_follows_app = same);
         }
         if !settings.code_follows_app {
             self.slot_menu_code(ui, settings.code_theme);
         }
+        group_line(ui);
         let mut icons = self.icons();
-        if ui.checkbox(&mut icons, "Enable Material Icons").changed() {
+        if checkbox_row(ui, true, &mut icons, "Enable Material Icons").changed() {
             self.session_icons = false;
             self.update(|settings| settings.material_icons = icons);
         }
+        self.scroll_speed_row(ui, settings.scroll_lines);
+    }
+
+    fn scroll_speed_row(&mut self, ui: &mut Ui, lines: u8) {
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+        let width = 2.0 * STEPPER_BUTTON + STEPPER_VALUE;
+        let split = rect.right() - RIGHT_INSET - width;
+        let label = rect.with_min_x(rect.left() + LABEL_LEFT).with_max_x(split);
+        row_ui(ui, label, |ui| {
+            let color = ui.visuals().widgets.inactive.text_color();
+            ui.colored_label(color, "Scroll speed")
+                .on_hover_text("Lines of code that one step of the mouse wheel moves");
+        });
+        let stepper = rect.with_min_x(split).with_max_x(split + width);
+        row_ui(ui, stepper, |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            // Menus draw resting buttons without a background, which hides that these are buttons.
+            let resting = ui.ctx().style().visuals.widgets.inactive;
+            ui.visuals_mut().widgets.inactive = resting;
+            let button = |ui: &mut Ui, enabled, symbol, hint| {
+                let size = vec2(STEPPER_BUTTON, STEPPER_BUTTON - 2.0);
+                let button = egui::Button::new(symbol).small().min_size(size);
+                ui.add_enabled(enabled, button)
+                    .on_hover_text(hint)
+                    .clicked()
+            };
+            let slower = button(ui, lines > MIN_SCROLL_LINES, "−", "Scroll slower");
+            let unit = if lines == 1 { "line" } else { "lines" };
+            ui.add_sized(
+                [STEPPER_VALUE, ROW_HEIGHT],
+                egui::Label::new(format!("{lines} {unit}")).selectable(false),
+            );
+            let faster = button(ui, lines < MAX_SCROLL_LINES, "+", "Scroll faster");
+            if slower {
+                self.update(|settings| settings.scroll_lines = lines - 1);
+            } else if faster {
+                self.update(|settings| settings.scroll_lines = lines + 1);
+            }
+        });
     }
 
     /// "Dark: <name>" / "Light: <name>": the theme used while the system is in that mode.
@@ -234,7 +295,7 @@ impl Appearance {
         appearance: ThemeAppearance,
     ) {
         let title = format!("{label}: {}", chosen.theme().name);
-        ui.menu_button(title, |ui| {
+        slot_row(ui, title, |ui| {
             for id in ThemeId::ALL {
                 if id.theme().appearance != appearance {
                     continue;
@@ -252,7 +313,7 @@ impl Appearance {
 
     fn slot_menu_code(&mut self, ui: &mut Ui, chosen: ThemeId) {
         let title = format!("Code viewer: {}", chosen.theme().name);
-        ui.menu_button(title, |ui| {
+        slot_row(ui, title, |ui| {
             for id in ThemeId::ALL {
                 if theme_row(ui, id.theme(), id == chosen).clicked {
                     self.update(|settings| settings.code_theme = id);
@@ -261,6 +322,41 @@ impl Appearance {
             }
         });
     }
+}
+
+/// The line between two groups of settings.
+fn group_line(ui: &mut Ui) {
+    ui.add(egui::Separator::default().spacing(2.0 * GROUP_GAP + 1.0));
+}
+
+/// Lays out one line of widgets, vertically centred in `rect`.
+fn row_ui<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), add)
+        .inner
+}
+
+/// A checkbox whose box and label line up with the check marks and names of the theme rows.
+fn checkbox_row(ui: &mut Ui, enabled: bool, checked: &mut bool, label: &str) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+    let half = ui.spacing().icon_width / 2.0;
+    row_ui(
+        ui,
+        rect.with_min_x(rect.left() + MARK_CENTER - half),
+        |ui| {
+            ui.spacing_mut().icon_spacing = LABEL_LEFT - MARK_CENTER - half;
+            ui.add_enabled(enabled, egui::Checkbox::new(checked, label))
+        },
+    )
+}
+
+/// A submenu under the checkbox it belongs to, with its text in the label column.
+fn slot_row(ui: &mut Ui, title: String, content: impl FnOnce(&mut Ui)) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+    let left = rect.left() + LABEL_LEFT - ui.spacing().button_padding.x;
+    row_ui(ui, rect.with_min_x(left), |ui| {
+        ui.menu_button(title, content);
+    });
 }
 
 struct RowResult {
@@ -292,7 +388,7 @@ fn theme_row(ui: &mut Ui, theme: &Theme, selected: bool) -> RowResult {
             ui.visuals().widgets.hovered.weak_bg_fill,
         );
     }
-    let text_color = ui.visuals().widgets.noninteractive.fg_stroke.color;
+    let text_color = ui.visuals().widgets.inactive.text_color();
     let text_color = if active {
         visuals.text_color()
     } else {
@@ -300,7 +396,7 @@ fn theme_row(ui: &mut Ui, theme: &Theme, selected: bool) -> RowResult {
     };
     if selected {
         ui.painter().text(
-            pos2(rect.left() + 10.0, rect.center().y),
+            pos2(rect.left() + MARK_CENTER, rect.center().y),
             Align2::CENTER_CENTER,
             "✔",
             FontId::proportional(13.0),
@@ -308,7 +404,7 @@ fn theme_row(ui: &mut Ui, theme: &Theme, selected: bool) -> RowResult {
         );
     }
     ui.painter().text(
-        pos2(rect.left() + 26.0, rect.center().y),
+        pos2(rect.left() + LABEL_LEFT, rect.center().y),
         Align2::LEFT_CENTER,
         theme.name,
         FontId::proportional(14.0),
@@ -324,7 +420,7 @@ fn theme_row(ui: &mut Ui, theme: &Theme, selected: bool) -> RowResult {
     ];
     let outline = Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color);
     let swatches_width = swatches.len() as f32 * (SWATCH + SWATCH_GAP) - SWATCH_GAP;
-    let mut x = rect.right() - 8.0 - swatches_width;
+    let mut x = rect.right() - RIGHT_INSET - swatches_width;
     for color in swatches {
         swatch(
             ui,

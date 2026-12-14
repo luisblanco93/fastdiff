@@ -81,7 +81,7 @@ The default **All** view lists each path once and labels its Unpushed, Staged, a
 ```bash
 dff . --view unpushed        # all | unstaged | staged | unpushed
 dff . --file src/main.rs     # open one changed file
-dff . --color-theme dracula  # color theme for this window (see Theme menu)
+dff . --color-theme dracula  # color theme for this window (see Settings menu)
 ```
 
 Navigate with <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> (files) and <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> (hunks). Search with <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>F</kbd>, filter filenames with <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>, and press <kbd>F1</kbd> for shortcut help.
@@ -98,7 +98,7 @@ Navigate with <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> (files) and <kbd>Ctrl
   </tr>
   <tr>
     <td width="50%"><img src="docs/assets/markdown.png" alt="A README rendered as a Markdown preview with headings, a code block, a table, and a quote"><br><sub><b>Markdown preview.</b> Markdown files open rendered; <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> switches to the source.</sub></td>
-    <td width="50%"><img src="docs/assets/reflog-dark-modern.png" alt="The same diff and reflog in the Dark Modern theme"><br><sub><b>Dark Modern.</b> Pick a color theme from the <b>Theme</b> menu.</sub></td>
+    <td width="50%"><img src="docs/assets/reflog-dark-modern.png" alt="The same diff and reflog in the Dark Modern theme"><br><sub><b>Dark Modern.</b> Pick a color theme from the <b>Settings</b> menu.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/assets/reflog-dracula.png" alt="The same diff and reflog in the Dracula theme"><br><sub><b>Dracula.</b> Hovering a theme in the menu previews it.</sub></td>
