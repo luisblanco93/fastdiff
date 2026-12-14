@@ -32,7 +32,10 @@ class UninstallTests(unittest.TestCase):
         self.addCleanup(self.module_runtime.stop)
         # Uninstall also cleans the cache folder, so keep it away from the real one.
         self.cache_home = self.root.parent / "cache-home"
-        environment = patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.cache_home), "HOME": str(self.cache_home)})
+        home = str(self.cache_home)
+        # Path.home() reads USERPROFILE on Windows and HOME elsewhere.
+        variables = {"XDG_CACHE_HOME": home, "HOME": home, "USERPROFILE": home}
+        environment = patch.dict(os.environ, variables)
         environment.start()
         self.addCleanup(environment.stop)
 
