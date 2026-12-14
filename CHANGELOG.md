@@ -20,7 +20,7 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 
 - Middle-click a diff, file, preview, or image to scroll it by moving the mouse up or down, as in Notepad; click again to stop. Holding the middle button works too.
 - **Scroll speed** in the **Settings** menu sets how many lines one step of the mouse wheel moves, from 1 to 20, and scales middle-click scrolling. The default is 3 lines, slightly more than before.
-- The **Theme** menu is now called **Settings**. Ctrl+K then Ctrl+T still opens it.
+- The **Theme** menu is now called **Settings**, with its options grouped and aligned. It scrolls when the window is too small to show it all. Ctrl+K then Ctrl+T still opens it.
 - Material file icons and the colored reflog are now on by default. To turn them off, untick **Enable Material Icons** in the **Settings** menu; the choice is saved. `--theme` is only needed to turn them on for one window while the box is unticked.
 - The active tab is now colored by what it shows: teal for a repository, amber for a file, and blue for a pull request. Inactive tabs stay gray, and show a dimmed version of their color while the pointer is over them. The close control brightens less when hovered, and the active tab has a darker background in the Default theme.
 - Copy path, patch, and source now open from a right-click on the path above the content or on a file in the tree, instead of a Copy button in the path row. The copy shortcuts are unchanged.
