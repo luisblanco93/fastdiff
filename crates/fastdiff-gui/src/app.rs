@@ -43,6 +43,7 @@ fn toolbar_needs_two_rows(width: f32, searching: bool) -> bool {
 mod highlight;
 #[cfg(test)]
 mod image_tests;
+mod json;
 mod markdown;
 #[cfg(test)]
 mod markdown_tests;
@@ -145,6 +146,7 @@ pub struct ReviewTab {
     search_hits: Vec<usize>,
     search_index: usize,
     markdown: MarkdownView,
+    json: json::JsonView,
     context: egui::Context,
 }
 
@@ -194,6 +196,7 @@ impl ReviewTab {
             search_hits: Vec::new(),
             search_index: 0,
             markdown: MarkdownView::default(),
+            json: Default::default(),
             context: context.clone(),
         }
     }
@@ -260,6 +263,7 @@ impl ReviewTab {
         self.selected = Some(file.path.clone());
         self.document_mode = false;
         self.markdown.clear();
+        self.json.reset();
         self.loading = true;
         self.provisional = false;
         self.error = None;
@@ -576,6 +580,7 @@ impl ReviewTab {
             }
             self.document_mode = false;
             self.markdown.clear();
+            self.json.reset();
             self.reveal_requested = false;
             self.presentation = None;
             self.comparison = 0;
@@ -1090,7 +1095,8 @@ impl Fastdiff {
             if let Some(error) = &tab.error {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
-            if let Some(presentation) = &mut tab.presentation {
+            tab.sync_json(ui);
+            if let Some(presentation) = tab.json.presentation(&mut tab.presentation) {
                 presentation.set_layout(
                     self.preferences.unified,
                     ui.available_width(),
