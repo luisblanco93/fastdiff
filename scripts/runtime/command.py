@@ -25,6 +25,11 @@ if _launch_trace_enabled:
     runtime.record_launch_phase("python_imports", _imports_started, started_unix_ms=_entry_unix_ms)
 
 
+def is_link(value: str) -> bool:
+    """Match the app's link rule: an http or https URL, scheme in any case."""
+    return value[:8].lower() == "https://" or value[:7].lower() == "http://"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, prog="dff", add_help=False)
     actions = parser.add_mutually_exclusive_group()
@@ -37,10 +42,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--view", choices=["all", "unstaged", "staged", "unpushed"])
     parser.add_argument("--native", action="store_true")
     parser.add_argument("--theme", action="store_true", help="Enable Material icons for this window")
+    # The app validates these values; forwarding them keeps one source of truth.
+    parser.add_argument("--color-theme", metavar="name", help="Color theme for this window")
+    parser.add_argument("--pr", metavar="number", help="Review a GitHub pull request of remote origin")
     options = parser.parse_args(argv)
     action = options.help or options.version or options.update or options.uninstall
-    if action and (options.repository is not None or options.file is not None
-                   or options.view is not None or options.native or options.theme):
+    launch_options = (options.repository, options.file, options.view, options.color_theme, options.pr)
+    if action and (any(value is not None for value in launch_options) or options.native or options.theme):
         parser.error("Lifecycle flags cannot be combined with a repository or launch options")
     if options.help:
         parser.print_help()
@@ -68,7 +76,16 @@ def main(argv: list[str] | None = None) -> int:
             arguments.append("--native")
         if options.theme:
             arguments.append("--theme")
-        arguments.extend(["--", options.repository if options.repository is not None else str(Path.cwd())])
+        if options.color_theme is not None:
+            arguments.extend(["--color-theme", options.color_theme])
+        if options.pr is not None:
+            arguments.extend(["--pr", options.pr])
+        repository = options.repository
+        if repository is not None and is_link(repository):
+            # The app reads a link only before "--"; the current folder stays its clone.
+            arguments.append(repository)
+            repository = None
+        arguments.extend(["--", repository if repository is not None else str(Path.cwd())])
         return runtime.launch(version, host, root, arguments)
     except (OSError, ValueError, TypeError, subprocess.CalledProcessError, tarfile.TarError, zipfile.BadZipFile) as error:
         guidance = "Close fastdiff before uninstalling." if options.uninstall else "Rerun the installer to repair an installation."
