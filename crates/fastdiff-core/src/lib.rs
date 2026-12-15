@@ -1,6 +1,7 @@
 //! Read-only review of the current Git index and working tree.
 mod document;
 mod image;
+pub mod json_pretty;
 mod model;
 mod patch;
 mod process;

@@ -647,3 +647,29 @@ fn an_svg_file_opens_as_a_picture_and_switches_to_its_source() {
     inject_document(&mut harness, "/d/logo.svg", "# not a drawing");
     assert!(harness.query_by_label("# not a drawing").is_some());
 }
+
+#[test]
+fn json_pretty_button_shows_the_indented_text_and_invalid_json_keeps_the_source() {
+    let mut valid = harness(document_viewer("/d/data.JSON", "{\"a\":[1,2],\"b\":{}}"));
+    assert!(valid.query_by_label("Pretty").is_some());
+    assert!(valid.query_by_label("{\"a\":[1,2],\"b\":{}}").is_some());
+    valid.get_by_label("Pretty").click();
+    valid.run();
+    assert!(valid.state().tabs[0].json_formatted());
+    assert!(valid.query_by_label_contains("\"a\": [").is_some());
+    assert!(valid.query_by_label("{\"a\":[1,2],\"b\":{}}").is_none());
+    assert!(valid.query_by_label_contains("Formatted JSON").is_some());
+    valid.get_by_label("Source").click();
+    valid.run();
+    assert!(!valid.state().tabs[0].json_formatted());
+    assert!(valid.query_by_label("{\"a\":[1,2],\"b\":{}}").is_some());
+
+    let mut invalid = harness(document_viewer("/d/bad.json", "{\"a\":1,}"));
+    invalid.get_by_label("Pretty").click();
+    invalid.run();
+    assert!(invalid.query_by_label_contains("Not strict JSON").is_some());
+    assert!(invalid.query_by_label("{\"a\":1,}").is_some());
+
+    let other = harness(document_viewer("/d/data.txt", "{\"a\":1}"));
+    assert!(other.query_by_label("Pretty").is_none());
+}

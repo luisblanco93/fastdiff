@@ -75,6 +75,7 @@ impl ReviewTab {
 
     /// Raw rows are what search and jumps operate on, so those entry points call this first.
     pub(super) fn show_markdown_source(&mut self) {
+        self.json.set_pretty(false);
         if self.markdown_eligible() {
             self.markdown.set_source(true);
         }
@@ -90,6 +91,7 @@ impl ReviewTab {
 
     /// Opens the working-tree file itself; for a file with a preview, its raw text.
     pub(super) fn open_source(&mut self) {
+        self.json.set_pretty(false);
         if self.shows_previewable_file() {
             self.markdown.set_source(true);
         }
@@ -120,11 +122,13 @@ impl ReviewTab {
         }
         let previewable = self.shows_previewable_file();
         let selected = self.has_git_views() && self.selected.is_some();
-        if !previewable && !selected {
+        if !previewable && !selected && !self.shows_json_file() {
             return;
         }
-        let rendered =
-            self.markdown_eligible() && !self.markdown.is_source() && !self.markdown.is_too_large();
+        let rendered = self.json_formatted()
+            || (self.markdown_eligible()
+                && !self.markdown.is_source()
+                && !self.markdown.is_too_large());
         // A deleted file can only be shown as a diff.
         let enabled = self.document_mode || self.full_available;
         // The row is right to left, so Source is added first and appears last.
@@ -146,6 +150,7 @@ impl ReviewTab {
                 self.toggle_document(true);
             }
         }
+        self.json_button(ui, enabled);
     }
 
     pub(super) fn markdown_hover() -> String {
