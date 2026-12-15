@@ -4,6 +4,10 @@ User-facing changes to fastdiff. Release notes are taken from the matching versi
 
 ## [Unreleased]
 
+### Fixed
+
+- The installed `dff` command now accepts `--pr` and `--color-theme`, and opens a pull request link as a pull request instead of a folder. In 1.5.0 they failed with `unrecognized arguments`. Run `dff --update` to get the fix.
+
 ## [1.5.0] - 2026-12-13
 
 ### Added

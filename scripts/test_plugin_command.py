@@ -73,7 +73,8 @@ class InstalledCommandTests(unittest.TestCase):
                     patch.object(module, method) as action:
                 self.assertEqual(entry.main([flag]), 0)
                 action.assert_called_once_with("linux", self.root)
-            for extra in (["repo"], ["--file", "x"], ["--view", "all"], ["--native"], ["--theme"], ["--version"]):
+            for extra in (["repo"], ["--file", "x"], ["--view", "all"], ["--native"], ["--theme"],
+                          ["--color-theme", "dracula"], ["--pr", "5"], ["--version"]):
                 with self.subTest(flag=flag, extra=extra), self.assertRaises(SystemExit) as error:
                     entry.main([flag, *extra])
                 self.assertEqual(error.exception.code, 2)
@@ -102,6 +103,21 @@ class InstalledCommandTests(unittest.TestCase):
                     patch.object(entry.runtime, "launch", return_value=0) as launch:
                 self.assertEqual(entry.main(["repo with spaces", "--theme"]), 0)
                 self.assertEqual(launch.call_args.args[-1], ["--theme", "--", "repo with spaces"])
+
+    def test_pull_request_and_color_theme_are_forwarded_before_repository_separator(self):
+        entry = self.entry()
+        link = "HTTPS://github.com/owner/repo/pull/5/files"
+        cwd = str(Path.cwd())
+        with patch.object(entry.runtime, "host_platform", return_value="windows"), \
+                patch.object(entry.runtime, "launch", return_value=0) as launch:
+            self.assertEqual(entry.main(["--pr", "125"]), 0)
+            self.assertEqual(launch.call_args.args[-1], ["--pr", "125", "--", cwd])
+            self.assertEqual(entry.main(["../clone with spaces", "--pr", "5"]), 0)
+            self.assertEqual(launch.call_args.args[-1], ["--pr", "5", "--", "../clone with spaces"])
+            # The app reads a link only before "--", with the current folder as its clone.
+            self.assertEqual(entry.main([link, "--color-theme", "dracula"]), 0)
+            self.assertEqual(launch.call_args.args[-1],
+                             ["--color-theme", "dracula", link, "--", cwd])
 
     @unittest.skipIf(os.name == "nt", "POSIX wrapper requires a POSIX shell")
     def test_real_wrapper_version_and_help_are_offline(self):
